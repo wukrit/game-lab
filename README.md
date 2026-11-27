@@ -1,0 +1,35 @@
+# game-lab
+
+A local-first monorepo for rapidly prototyping and polishing **Three.js (WebGPU + TSL)** games, with shared tooling, documented agentic workflows, a local gallery launcher, and an automated Playwright verification & screenshot harness.
+
+## Quick Start
+
+```bash
+bun install
+bun run dev
+```
+
+Open the printed local URL (default `http://localhost:5173/`) to browse the gallery and launch games at `/games/<slug>/`.
+
+## Common Commands
+
+| Command                                             | Purpose                                                               |
+| --------------------------------------------------- | --------------------------------------------------------------------- |
+| `bun run dev`                                       | Start Vite MPA dev server (gallery + all games)                       |
+| `bun run new-game <slug>`                           | Scaffold a new game from `templates/minimal-3d`                       |
+| `bun run new-game <slug> --template action-physics` | Scaffold a Rapier3D physics game                                      |
+| `bun run new-game <slug> --template shader-tsl`     | Scaffold a TSL shader / `RenderPipeline` sandbox                      |
+| `bun run check`                                     | Run TypeScript, Biome, manifest, and boundary checks                  |
+| `bun test`                                          | Run fast deterministic simulation unit tests                          |
+| `bun run verify`                                    | Run `check` + `test`                                                  |
+| `bun run smoke <slug>`                              | Run Playwright WebGL-fallback boot, pixel, 3× leak & screenshot check |
+| `bun run export-game <slug>`                        | Build standalone relative-path bundle + itch.io zip in `exports/`     |
+
+## Documentation
+
+- [AGENTS.md](./AGENTS.md) — concise rules, invariants, and Definition of Done for coding agents
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — monorepo structure, `sim.ts` / `view.ts` split, and resource scoping
+- [docs/WORKFLOW.md](./docs/WORKFLOW.md) — phased game-making workflow, `GAME.md` / `STATE.md`, and playtest rubric
+- [docs/VERIFICATION.md](./docs/VERIFICATION.md) — 4-tier verification ladder, `window.__GAME__` contract, and Playwright harness
+- [docs/ART-AUDIO-TOOLBOX.md](./docs/ART-AUDIO-TOOLBOX.md) — code-first art direction, TSL style recipes, ZzFX audio, and CC0 assets
+- [docs/GOTCHAS.md](./docs/GOTCHAS.md) — append-only log of Three.js r187 and browser/tooling pitfalls

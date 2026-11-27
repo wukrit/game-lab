@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Game Lab Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["slug", "title", "status", "summary"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "description": "Must match the folder name in games/<slug>."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "status": {
+      "type": "string",
+      "enum": ["prototype", "playable", "polished", "paused", "archived"]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 180
+    },
+    "template": {
+      "type": "string",
+      "enum": ["minimal-3d", "action-physics", "shader-tsl"]
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9-]+$"
+      },
+      "uniqueItems": true
+    },
+    "controls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["keys", "action"],
+        "properties": {
+          "keys": { "type": "string", "minLength": 1 },
+          "action": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "order": { "type": "integer" },
+    "featured": { "type": "boolean" },
+    "listed": { "type": "boolean" },
+    "itch": { "type": "string" },
+    "notes": { "type": "string" }
+  }
+}

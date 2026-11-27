@@ -1,0 +1,7 @@
+{
+  "moveSpeed": 7.5,
+  "arenaHalfSize": 7.2,
+  "collectRadius": 1.15,
+  "bobSpeed": 2.4,
+  "fogDensity": 0.018
+}

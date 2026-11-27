@@ -1,0 +1,6 @@
+{
+  "pushForce": 24,
+  "jumpImpulse": 9.5,
+  "gravity": -16,
+  "crateRestitution": 0.25
+}

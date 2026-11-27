@@ -1,0 +1,13 @@
+{
+  "name": "@lab/game-__SLUG__",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "catalog:",
+    "@lab/core": "workspace:*",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@lab/debug": "workspace:*"
+  }
+}

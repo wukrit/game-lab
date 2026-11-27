@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>game-lab — Three.js WebGPU Experiments</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23162033'/%3E%3Ccircle cx='8' cy='8' r='4' fill='%2361d0ff'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./gallery/styles.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div>
+        <h1>game-lab</h1>
+        <p class="subtitle">Three.js WebGPU + TSL experimental games</p>
+      </div>
+      <div class="controls">
+        <input id="search" type="search" placeholder="Filter by title or tag…" aria-label="Filter games" />
+        <select id="status-filter" aria-label="Filter by status">
+          <option value="all">All statuses</option>
+          <option value="prototype">Prototype</option>
+          <option value="playable">Playable</option>
+          <option value="polished">Polished</option>
+          <option value="paused">Paused</option>
+          <option value="archived">Archived</option>
+        </select>
+      </div>
+    </header>
+    <main id="grid" class="grid" aria-live="polite"></main>
+    <footer class="footer">
+      <span>Scaffold a new game: <code>bun run new-game &lt;slug&gt; [--template minimal-3d|action-physics|shader-tsl]</code></span>
+    </footer>
+    <script type="module" src="./gallery/main.ts"></script>
+  </body>
+</html>

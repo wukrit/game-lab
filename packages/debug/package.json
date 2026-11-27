@@ -1,0 +1,17 @@
+{
+  "name": "@lab/debug",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "tweakpane": "catalog:"
+  },
+  "devDependencies": {
+    "@tweakpane/core": "^2.0.5"
+  },
+  "peerDependencies": {
+    "three": "catalog:"
+  }
+}

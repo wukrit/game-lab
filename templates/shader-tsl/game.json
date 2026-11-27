@@ -1,0 +1,15 @@
+{
+  "$schema": "../../schemas/game.schema.json",
+  "slug": "__SLUG__",
+  "title": "__TITLE__",
+  "status": "prototype",
+  "summary": "WebGPU + TSL procedural material and RenderPipeline post-processing sandbox.",
+  "template": "shader-tsl",
+  "tags": ["webgpu", "tsl", "shaders"],
+  "controls": [
+    { "keys": "Space", "action": "Pause / resume time" },
+    { "keys": "R", "action": "Reset time" },
+    { "keys": "F2", "action": "Toggle debug orbit camera (dev)" }
+  ],
+  "listed": true
+}

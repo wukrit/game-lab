@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["bun", "vite/client"]
+  },
+  "include": [
+    "vite.config.ts",
+    "gallery/**/*.ts",
+    "packages/*/src/**/*.ts",
+    "games/*/src/**/*.ts",
+    "games/*/tests/**/*.ts",
+    "scripts/**/*.ts"
+  ],
+  "exclude": ["node_modules", "dist", "exports", "artifacts", "templates"]
+}

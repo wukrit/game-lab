@@ -1,0 +1,15 @@
+{
+  "$schema": "../../schemas/game.schema.json",
+  "slug": "__SLUG__",
+  "title": "__TITLE__",
+  "status": "prototype",
+  "summary": "Stylized WebGPU 3D prototype built with a deterministic sim/view split.",
+  "template": "minimal-3d",
+  "tags": ["webgpu", "prototype", "minimal-3d"],
+  "controls": [
+    { "keys": "WASD / Arrows", "action": "Move" },
+    { "keys": "R", "action": "Reset" },
+    { "keys": "F2", "action": "Toggle debug orbit camera (dev)" }
+  ],
+  "listed": true
+}

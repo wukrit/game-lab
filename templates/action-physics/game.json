@@ -1,0 +1,15 @@
+{
+  "$schema": "../../schemas/game.schema.json",
+  "slug": "__SLUG__",
+  "title": "__TITLE__",
+  "status": "prototype",
+  "summary": "Rapier3D fixed-step physics playground rendered with Three.js WebGPU.",
+  "template": "action-physics",
+  "tags": ["webgpu", "physics", "rapier"],
+  "controls": [
+    { "keys": "WASD / Arrows", "action": "Roll / push" },
+    { "keys": "Space", "action": "Hop impulse" },
+    { "keys": "R", "action": "Reset stack" }
+  ],
+  "listed": true
+}
