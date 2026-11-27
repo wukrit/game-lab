@@ -11,12 +11,14 @@ interface SmokeOptions {
   slugs: string[]
   baseUrl?: string
   updateThumbnail: boolean
+  mobile: boolean
 }
 
 function parseArgs(): SmokeOptions {
   const args = process.argv.slice(2)
   const all = args.includes('--all')
   const updateThumbnail = args.includes('--update-thumbnail')
+  const mobile = args.includes('--mobile')
   const urlIdx = args.indexOf('--url')
   const baseUrl = urlIdx !== -1 ? args[urlIdx + 1] : undefined
   const explicitSlugs = args.filter(
@@ -37,10 +39,15 @@ function parseArgs(): SmokeOptions {
     process.exit(1)
   }
 
-  return { slugs, baseUrl, updateThumbnail }
+  return { slugs, baseUrl, updateThumbnail, mobile }
 }
 
-async function smokeGame(baseUrl: string, slug: string, updateThumbnail: boolean): Promise<void> {
+async function smokeGame(
+  baseUrl: string,
+  slug: string,
+  updateThumbnail: boolean,
+  mobile: boolean,
+): Promise<void> {
   const browser = await launchSmokeBrowser()
   const outDir = resolve(SMOKE_OUT_DIR, slug)
   mkdirSync(outDir, { recursive: true })
@@ -49,7 +56,11 @@ async function smokeGame(baseUrl: string, slug: string, updateThumbnail: boolean
   const pageErrors: string[] = []
 
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+    const context = await browser.newContext(
+      mobile
+        ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }
+        : { viewport: { width: 1280, height: 720 } },
+    )
     const page = await context.newPage()
 
     page.on('console', (msg) => {
@@ -66,7 +77,9 @@ async function smokeGame(baseUrl: string, slug: string, updateThumbnail: boolean
       pageErrors.push(err.message)
     })
 
-    const targetUrl = `${baseUrl.replace(/\/$/, '')}/games/${slug}/?forceWebGL=1&seed=1&paused=1`
+    const prefix = mobile ? 'mobile-' : ''
+    const touchParam = mobile ? '&touch=1' : ''
+    const targetUrl = `${baseUrl.replace(/\/$/, '')}/games/${slug}/?forceWebGL=1&seed=1&paused=1${touchParam}`
     await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 20_000 })
 
     // Wait for window.__GAME__.ready
@@ -84,7 +97,7 @@ async function smokeGame(baseUrl: string, slug: string, updateThumbnail: boolean
     })
 
     // 1. Capture initial frame & assert non-blank pixels
-    const initialShot = resolve(outDir, '01-initial.png')
+    const initialShot = resolve(outDir, `${prefix}01-initial.png`)
     const initialPng = await page.screenshot({ path: initialShot })
     const pixelCheck = await checkCanvasPixels(page, initialPng)
     if (!pixelCheck.nonBlank) {
@@ -99,10 +112,10 @@ async function smokeGame(baseUrl: string, slug: string, updateThumbnail: boolean
       if (!g) throw new Error('window.__GAME__ missing')
       return g.step(90, { KeyW: true })
     })
-    const steppedShot = resolve(outDir, '02-stepped.png')
+    const steppedShot = resolve(outDir, `${prefix}02-stepped.png`)
     await page.screenshot({ path: steppedShot })
 
-    if (updateThumbnail) {
+    if (updateThumbnail && !mobile) {
       copyFileSync(steppedShot, resolve(GAMES_DIR, slug, 'thumbnail.png'))
     }
 
@@ -111,7 +124,7 @@ async function smokeGame(baseUrl: string, slug: string, updateThumbnail: boolean
       await page.evaluate(() => {
         window.__GAME__?.setCameraView('overview')
       })
-      await page.screenshot({ path: resolve(outDir, '03-overview.png') })
+      await page.screenshot({ path: resolve(outDir, `${prefix}03-overview.png`) })
     }
 
     // 4. 3x reset leak check
@@ -174,7 +187,7 @@ async function main(): Promise<void> {
     }
 
     for (const slug of opts.slugs) {
-      await smokeGame(baseUrl, slug, opts.updateThumbnail)
+      await smokeGame(baseUrl, slug, opts.updateThumbnail, opts.mobile)
     }
   } finally {
     if (server) {

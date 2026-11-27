@@ -1,6 +1,7 @@
 import {
   AudioBank,
   attachGameBridge,
+  attachTouchControls,
   createWebGPURenderer,
   FixedLoop,
   InputManager,
@@ -16,6 +17,7 @@ const GAME_SLUG = '__SLUG__'
 async function boot(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement
   const knockedEl = document.getElementById('knocked')
+  const backendEl = document.getElementById('backend')
   const params = parseLabParams()
   const errors: string[] = []
   const tuning = { ...defaultTuning }
@@ -24,7 +26,16 @@ async function boot(): Promise<void> {
     canvas,
     onError: (msg) => errors.push(msg),
   })
+  if (backendEl) backendEl.textContent = labRenderer.backend
   const input = new InputManager()
+  const touch = attachTouchControls({
+    input,
+    joystick: true,
+    buttons: [
+      { label: 'Reset', code: 'KeyR', variant: 'secondary' },
+      { label: 'Hop', code: 'Space', variant: 'primary' },
+    ],
+  })
   const audio = new AudioBank()
 
   let sim = await createPhysicsSim(params.seed, params.scenario ?? 'default', tuning)
@@ -56,8 +67,8 @@ async function boot(): Promise<void> {
       if (jump) audio.play('jump')
       sim.step(
         {
-          moveX: input.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']),
-          moveZ: input.axis(['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown']),
+          moveX: input.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight'], 'x'),
+          moveZ: input.axis(['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown'], 'y'),
           jump,
         },
         dt,
@@ -147,6 +158,7 @@ async function boot(): Promise<void> {
     window.removeEventListener('resize', onResize)
     loop.stop()
     debugHandle?.dispose()
+    touch.dispose()
     view.dispose()
     sim.dispose()
     input.dispose()

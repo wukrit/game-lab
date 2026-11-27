@@ -28,3 +28,4 @@ Append concise one-liners whenever you hit a subtle bug so future sessions avoid
 - Keep Vite root at the repo root so HMR works across source-level `packages/*` imports without a package build step.
 - Game assets must live in `games/<slug>/assets/` (never root `public/`) and use relative URLs so `bun run export-game <slug>` produces working standalone bundles.
 - Use `@dimforge/rapier3d-compat` (base64-inlined WASM) to avoid `SharedArrayBuffer` / COOP-COEP header friction on static hosts like itch.io.
+- Mobile browsers block `navigator.gpu` (WebGPU) over plain HTTP Tailscale IPs (`http://100.x.y.z:5173`) — always use `bun run dev:mobile` (`tailscale serve` HTTPS) when testing WebGPU on a phone.

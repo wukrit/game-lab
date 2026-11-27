@@ -41,7 +41,18 @@ export function attachDebugTools<T extends TuningRecord>(
     }
   }
 
-  const pane = new Pane({ title: `Tuning — ${options.slug}`, expanded: false })
+  const container = document.createElement('div')
+  container.style.position = 'fixed'
+  container.style.right = 'calc(12px + env(safe-area-inset-right, 0px))'
+  container.style.top =
+    window.innerWidth <= 640
+      ? 'calc(54px + env(safe-area-inset-top, 0px))'
+      : 'calc(12px + env(safe-area-inset-top, 0px))'
+  container.style.zIndex = '30'
+  container.style.width = 'min(256px, calc(100vw - 24px))'
+  document.body.appendChild(container)
+
+  const pane = new Pane({ title: `Tuning — ${options.slug}`, expanded: false, container })
   const state = { orbitCamera: false }
 
   const controls = new OrbitControls(options.camera, options.canvas)
@@ -117,6 +128,7 @@ export function attachDebugTools<T extends TuningRecord>(
       window.removeEventListener('keydown', onKeyDown)
       controls.dispose()
       pane.dispose()
+      container.remove()
     },
   }
 }

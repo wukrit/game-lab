@@ -7,11 +7,12 @@ Local monorepo for building and experimenting with **Three.js (WebGPU + TSL)** g
 ```bash
 bun install                                # install workspaces (isolated linker + catalog)
 bun run dev                                # Vite MPA dev server: gallery at /, games at /games/<slug>/
+bun run dev:mobile                         # Vite + Tailscale HTTPS (:8443) for mobile WebGPU testing
 bun run new-game <slug> [--template name]  # templates: minimal-3d (default) | action-physics | shader-tsl
 bun run check                              # typecheck + biome lint + game manifests + import boundaries
 bun test                                   # fast deterministic simulation tests (Bun test runner)
 bun run verify                             # check + test
-bun run smoke <slug>                       # headless Playwright (?forceWebGL=1) boot/error/pixel/3x-leak + screenshots
+bun run smoke <slug> [--mobile]            # headless Playwright (?forceWebGL=1) boot/error/pixel/3x-leak + screenshots
 bun run export-game <slug>                 # standalone relative-path build + itch.io zip in exports/
 ```
 
@@ -64,4 +65,5 @@ bun run export-game <slug>                 # standalone relative-path build + it
 - Game-making phases & templates: `docs/WORKFLOW.md`
 - Debug bridge & Playwright verification: `docs/VERIFICATION.md`
 - Procedural art, TSL looks, ZzFX audio & asset pipeline: `docs/ART-AUDIO-TOOLBOX.md`
+- Mobile Tailscale HTTPS serving & touch controls: `docs/MOBILE-TESTING.md`
 - Hard-won lessons & r187 notes: `docs/GOTCHAS.md`

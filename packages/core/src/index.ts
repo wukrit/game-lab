@@ -14,4 +14,11 @@ export {
 } from './renderer.ts'
 export { type Disposable, ResourceScope } from './resources.ts'
 export { createRng, hashState, type Rng } from './rng.ts'
+export {
+  attachTouchControls,
+  isTouchEnvironment,
+  type TouchButtonConfig,
+  type TouchControlsHandle,
+  type TouchControlsOptions,
+} from './touch.ts'
 export { type LabUrlParams, parseLabParams } from './url-params.ts'

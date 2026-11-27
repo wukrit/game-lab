@@ -3,6 +3,7 @@ export interface LabUrlParams {
   seed: number
   paused: boolean
   debug: boolean
+  touch: boolean
   t: number | null
   scenario: string | null
 }
@@ -24,6 +25,7 @@ export function parseLabParams(search?: string): LabUrlParams {
     seed,
     paused: params.get('paused') === '1' || params.get('paused') === 'true',
     debug: params.get('debug') === '1' || params.get('debug') === 'true',
+    touch: params.get('touch') === '1' || params.get('touch') === 'true',
     t,
     scenario: params.get('scenario'),
   }

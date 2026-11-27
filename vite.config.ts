@@ -62,6 +62,9 @@ function tuningPersistPlugin(): Plugin {
   }
 }
 
+const tailscaleHost = process.env.LAB_TAILSCALE_HOST
+const tailscalePort = Number.parseInt(process.env.LAB_TAILSCALE_PORT ?? '8443', 10)
+
 export default defineConfig({
   root: ROOT,
   appType: 'mpa',
@@ -76,7 +79,16 @@ export default defineConfig({
     },
   },
   server: {
+    host: true,
     port: 5173,
     strictPort: false,
+    allowedHosts: ['.ts.net', 'localhost', '127.0.0.1'],
+    hmr: tailscaleHost
+      ? {
+          protocol: 'wss',
+          host: tailscaleHost,
+          clientPort: Number.isFinite(tailscalePort) ? tailscalePort : 8443,
+        }
+      : undefined,
   },
 })

@@ -1,5 +1,6 @@
 import {
   attachGameBridge,
+  attachTouchControls,
   createWebGPURenderer,
   FixedLoop,
   InputManager,
@@ -15,6 +16,7 @@ const GAME_SLUG = '__SLUG__'
 async function boot(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement
   const timeEl = document.getElementById('time')
+  const backendEl = document.getElementById('backend')
   const params = parseLabParams()
   const errors: string[] = []
   const tuning = { ...defaultTuning }
@@ -24,7 +26,16 @@ async function boot(): Promise<void> {
     shadows: false,
     onError: (msg) => errors.push(msg),
   })
+  if (backendEl) backendEl.textContent = labRenderer.backend
   const input = new InputManager()
+  const touch = attachTouchControls({
+    input,
+    joystick: false,
+    buttons: [
+      { label: 'Reset', code: 'KeyR', variant: 'secondary' },
+      { label: 'Pause', code: 'Space', variant: 'primary' },
+    ],
+  })
 
   let sim = createShaderSim(params.seed, params.scenario ?? 'default', params.t ?? 0)
   let view = createShaderView(labRenderer.renderer, window.innerWidth, window.innerHeight, tuning)
@@ -127,6 +138,7 @@ async function boot(): Promise<void> {
     window.removeEventListener('resize', onResize)
     loop.stop()
     debugHandle?.dispose()
+    touch.dispose()
     view.dispose()
     input.dispose()
     labRenderer.dispose()
