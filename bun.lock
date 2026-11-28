@@ -16,6 +16,17 @@
         "vite": "^8.4.0",
       },
     },
+    "games/apex-lab": {
+      "name": "@lab/game-apex-lab",
+      "dependencies": {
+        "@dimforge/rapier3d-compat": "catalog:",
+        "@lab/core": "workspace:*",
+        "three": "catalog:",
+      },
+      "devDependencies": {
+        "@lab/debug": "workspace:*",
+      },
+    },
     "games/beacon-run": {
       "name": "@lab/game-beacon-run",
       "dependencies": {
@@ -104,6 +115,8 @@
     "@lab/core": ["@lab/core@workspace:packages/core"],
 
     "@lab/debug": ["@lab/debug@workspace:packages/debug"],
+
+    "@lab/game-apex-lab": ["@lab/game-apex-lab@workspace:games/apex-lab"],
 
     "@lab/game-beacon-run": ["@lab/game-beacon-run@workspace:games/beacon-run"],
 

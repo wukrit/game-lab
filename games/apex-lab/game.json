@@ -1,0 +1,21 @@
+{
+  "$schema": "../../schemas/game.schema.json",
+  "slug": "apex-lab",
+  "title": "Apex Lab",
+  "status": "playable",
+  "summary": "Physics-based 120 Hz WebGPU driving sandbox with custom suspension, combined-slip tires, drifting, and mobile touch controls.",
+  "template": "action-physics",
+  "tags": ["webgpu", "physics", "rapier", "driving", "drift", "mobile"],
+  "controls": [
+    { "keys": "W / S (or Gas / Brake)", "action": "Throttle / Brake & Reverse" },
+    { "keys": "A / D (or Left Slider)", "action": "Proportional steering" },
+    { "keys": "Space / Drift", "action": "Handbrake drift (tap-to-latch on mobile)" },
+    { "keys": "1 / 2 / 3", "action": "Switch preset: Street Grip / Drift Coupe / Baja Buggy" },
+    { "keys": "C", "action": "Cycle camera (Chase / Hood / Side Profile / Wheel / Overview)" },
+    { "keys": "G", "action": "Toggle 3D suspension & tire force debug gizmos" },
+    { "keys": "R", "action": "Reset car" }
+  ],
+  "order": 10,
+  "featured": true,
+  "listed": true
+}

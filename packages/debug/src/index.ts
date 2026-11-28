@@ -13,6 +13,7 @@ export interface DebugToolsOptions<T extends TuningRecord> {
   tuning: T
   onTuningChange?: (tuning: T) => void
   onOrbitToggle?: (enabled: boolean) => void
+  extend?: (pane: Pane) => void
   enableInspector?: boolean
 }
 
@@ -63,6 +64,8 @@ export function attachDebugTools<T extends TuningRecord>(
     controls.enabled = ev.value
     options.onOrbitToggle?.(ev.value)
   })
+
+  options.extend?.(pane)
 
   const folder = pane.addFolder({ title: 'Parameters', expanded: true })
   for (const key of Object.keys(options.tuning)) {

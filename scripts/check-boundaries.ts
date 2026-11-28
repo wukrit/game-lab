@@ -65,7 +65,8 @@ if (existsSync(gamesDir)) {
 
     for (const file of collectTsFiles(gameRoot)) {
       const rel = relative(ROOT, file)
-      const isSim = file.endsWith('/src/sim.ts') || file.endsWith('\\src\\sim.ts')
+      const norm = file.replaceAll('\\', '/')
+      const isSim = norm.endsWith('/src/sim.ts') || norm.includes('/src/sim/')
 
       for (const { spec, line } of getImports(file)) {
         // Cross-game imports are forbidden
