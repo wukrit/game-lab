@@ -98,7 +98,7 @@ async function main(): Promise<void> {
     if (cleaning) return
     cleaning = true
     console.log(`\n[dev:mobile] Stopping tailscale serve on :${httpsPort}...`)
-    Bun.spawnSync(['tailscale', 'serve', `--https=${httpsPort}`, 'off'], {
+    Bun.spawnSync(['tailscale', 'serve', `--https=${httpsPort}`, '--set-path=/', 'off'], {
       stdout: 'ignore',
       stderr: 'ignore',
     })
