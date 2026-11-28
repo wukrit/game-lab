@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Prism Lab — game-lab</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230d1020'/%3E%3Ccircle cx='8' cy='8' r='4' fill='%23ff70b8'/%3E%3C/svg%3E"
+    />
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100dvh;
+        overflow: hidden;
+        overscroll-behavior: none;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        background: #0b0d17;
+        font-family: ui-sans-serif, system-ui, sans-serif;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+      }
+      #hud {
+        position: fixed;
+        top: calc(12px + env(safe-area-inset-top, 0px));
+        left: calc(12px + env(safe-area-inset-left, 0px));
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: rgba(11, 13, 23, 0.78);
+        color: #eef2f9;
+        font-size: 13px;
+        line-height: 1.4;
+        pointer-events: none;
+        backdrop-filter: blur(8px);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .hud-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .hud-sub {
+        margin-top: 3px;
+        font-size: 11px;
+        color: #a6b2d1;
+      }
+      .backend-pill {
+        padding: 1px 6px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        background: rgba(255, 112, 184, 0.22);
+        color: #ffb8dc;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game-canvas"></canvas>
+    <div id="hud">
+      <div class="hud-row">
+        <span>Look: <strong id="look-name">Iridescent</strong></span>
+        <span>·</span>
+        <span>t=<strong id="time">0.00</strong>s</span>
+        <span id="backend" class="backend-pill"></span>
+      </div>
+      <div class="hud-sub">Drag orbit · L / 1-4 Look · Space Pulse · R Reset</div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

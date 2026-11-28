@@ -1,0 +1,17 @@
+{
+  "$schema": "../../schemas/game.schema.json",
+  "slug": "prism-lab",
+  "title": "Prism Lab",
+  "status": "playable",
+  "summary": "Interactive WebGPU + TSL sculpture toy with 4 instant shader looks, shockwave pulses, and touch orbit.",
+  "template": "shader-tsl",
+  "tags": ["webgpu", "tsl", "shaders", "postprocessing", "mobile"],
+  "controls": [
+    { "keys": "Drag / Touch", "action": "Orbit camera around sculpture" },
+    { "keys": "L / 1-4 / Look", "action": "Switch TSL shader look" },
+    { "keys": "Space / Pulse", "action": "Trigger shockwave pulse + chime" },
+    { "keys": "R", "action": "Reset time & camera" }
+  ],
+  "order": 30,
+  "listed": true
+}

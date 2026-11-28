@@ -16,7 +16,7 @@ Open the printed local URL (default `http://localhost:5173/`) to browse the gall
 | Command                                             | Purpose                                                                               |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `bun run dev`                                       | Start Vite MPA dev server (gallery + all games)                                       |
-| `bun run dev:mobile`                                | Serve gallery & games over Tailscale HTTPS (`:8443`) for mobile WebGPU                |
+| `bun run dev:mobile`                                | Serve gallery & games over Tailscale HTTPS (`:8444`) for mobile WebGPU                |
 | `bun run new-game <slug>`                           | Scaffold a new game from `templates/minimal-3d`                                       |
 | `bun run new-game <slug> --template action-physics` | Scaffold a Rapier3D physics game                                                      |
 | `bun run new-game <slug> --template shader-tsl`     | Scaffold a TSL shader / `RenderPipeline` sandbox                                      |

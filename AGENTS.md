@@ -7,7 +7,7 @@ Local monorepo for building and experimenting with **Three.js (WebGPU + TSL)** g
 ```bash
 bun install                                # install workspaces (isolated linker + catalog)
 bun run dev                                # Vite MPA dev server: gallery at /, games at /games/<slug>/
-bun run dev:mobile                         # Vite + Tailscale HTTPS (:8443) for mobile WebGPU testing
+bun run dev:mobile                         # Vite + Tailscale HTTPS (:8444) for mobile WebGPU testing
 bun run new-game <slug> [--template name]  # templates: minimal-3d (default) | action-physics | shader-tsl
 bun run check                              # typecheck + biome lint + game manifests + import boundaries
 bun test                                   # fast deterministic simulation tests (Bun test runner)

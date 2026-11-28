@@ -1,0 +1,17 @@
+{
+  "$schema": "../../schemas/game.schema.json",
+  "slug": "tower-wreck",
+  "title": "Tower Wreck",
+  "status": "playable",
+  "summary": "Ram and dash a heavy neon orb into seeded Rapier3D block towers to topple the golden crown.",
+  "template": "action-physics",
+  "tags": ["webgpu", "physics", "rapier", "arcade", "mobile"],
+  "controls": [
+    { "keys": "WASD / Stick", "action": "Roll wrecking orb" },
+    { "keys": "Space / Dash", "action": "Directional boost smash" },
+    { "keys": "1 / 2 / 3", "action": "Switch tower layout" },
+    { "keys": "R / Reset", "action": "Rebuild tower" }
+  ],
+  "order": 20,
+  "listed": true
+}

@@ -63,7 +63,7 @@ function tuningPersistPlugin(): Plugin {
 }
 
 const tailscaleHost = process.env.LAB_TAILSCALE_HOST
-const tailscalePort = Number.parseInt(process.env.LAB_TAILSCALE_PORT ?? '8443', 10)
+const tailscalePort = Number.parseInt(process.env.LAB_TAILSCALE_PORT ?? '8444', 10)
 
 export default defineConfig({
   root: ROOT,

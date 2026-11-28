@@ -1,0 +1,12 @@
+{
+  "name": "@lab/game-prism-lab",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@lab/core": "workspace:*",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@lab/debug": "workspace:*"
+  }
+}

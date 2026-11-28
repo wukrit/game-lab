@@ -14,8 +14,8 @@ What `scripts/dev-mobile.ts` does automatically:
 
 1. Detects this machine's Tailscale MagicDNS hostname (`tailscale status --json`).
 2. Starts Vite on `127.0.0.1:5173` with `allowedHosts: ['.ts.net']` and `wss://` HMR configured for Tailscale HTTPS.
-3. Runs `tailscale serve --bg --https=8443 http://127.0.0.1:5173` (using port `8443` by default so it won't collide with anything on `:443`; customize via `--port <port>`).
-4. Prints the clickable HTTPS gallery URL (`https://<hostname>.<tailnet>.ts.net:8443/`) and direct game links.
+3. Runs `tailscale serve --bg --https=8444 http://127.0.0.1:5173` (using port `8444` by default so it won't collide with `:443` or `:8443`; customize via `--port <port>`).
+4. Prints the clickable HTTPS gallery URL (`https://<hostname>.<tailnet>.ts.net:8444/`) and direct game links.
 5. Cleans up the Tailscale serve rule automatically on `Ctrl+C`.
 
 > **First-time Tailscale setup:** Ensure **MagicDNS** and **HTTPS Certificates** are enabled in your Tailscale admin console (`DNS` tab).

@@ -46,7 +46,7 @@ export function attachDebugTools<T extends TuningRecord>(
   container.style.right = 'calc(12px + env(safe-area-inset-right, 0px))'
   container.style.top =
     window.innerWidth <= 640
-      ? 'calc(54px + env(safe-area-inset-top, 0px))'
+      ? 'calc(74px + env(safe-area-inset-top, 0px))'
       : 'calc(12px + env(safe-area-inset-top, 0px))'
   container.style.zIndex = '30'
   container.style.width = 'min(256px, calc(100vw - 24px))'

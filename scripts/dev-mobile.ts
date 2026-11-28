@@ -41,7 +41,7 @@ function listGames(): string[] {
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
-  const httpsPort = parseFlag(args, '--port', '8443')
+  const httpsPort = parseFlag(args, '--port', '8444')
   const vitePort = parseFlag(args, '--vite-port', '5173')
   const dryRun = args.includes('--dry-run')
 

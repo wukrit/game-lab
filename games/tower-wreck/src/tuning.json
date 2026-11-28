@@ -1,0 +1,9 @@
+{
+  "pushForce": 68,
+  "dashImpulse": 52,
+  "dashLift": 12,
+  "dashCooldown": 0.85,
+  "gravity": -18,
+  "crateRestitution": 0.22,
+  "shakeIntensity": 0.45
+}
