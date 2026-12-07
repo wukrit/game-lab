@@ -37,6 +37,17 @@
         "@lab/debug": "workspace:*",
       },
     },
+    "games/helm-lab": {
+      "name": "@lab/game-helm-lab",
+      "dependencies": {
+        "@dimforge/rapier3d-compat": "catalog:",
+        "@lab/core": "workspace:*",
+        "three": "catalog:",
+      },
+      "devDependencies": {
+        "@lab/debug": "workspace:*",
+      },
+    },
     "games/prism-lab": {
       "name": "@lab/game-prism-lab",
       "dependencies": {
@@ -119,6 +130,8 @@
     "@lab/game-apex-lab": ["@lab/game-apex-lab@workspace:games/apex-lab"],
 
     "@lab/game-beacon-run": ["@lab/game-beacon-run@workspace:games/beacon-run"],
+
+    "@lab/game-helm-lab": ["@lab/game-helm-lab@workspace:games/helm-lab"],
 
     "@lab/game-prism-lab": ["@lab/game-prism-lab@workspace:games/prism-lab"],
 

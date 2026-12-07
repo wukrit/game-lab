@@ -1,6 +1,10 @@
 export { AudioBank, BUILTIN_SFX, type ZzfxSound } from './audio.ts'
 export {
   attachGameBridge,
+  type BenchDescription,
+  type BenchOptions,
+  type BenchSegmentSpec,
+  type BenchSegmentStats,
   type GameBridge,
   type RendererMetrics,
   readRendererMetrics,
@@ -21,4 +25,9 @@ export {
   type TouchControlsHandle,
   type TouchControlsOptions,
 } from './touch.ts'
-export { type LabUrlParams, parseLabParams } from './url-params.ts'
+export {
+  type BenchMode,
+  type LabUrlParams,
+  parseLabParams,
+  type ShadowQuality,
+} from './url-params.ts'

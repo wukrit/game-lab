@@ -28,6 +28,7 @@
     "verify": "bun run check && bun run test",
     "new-game": "bun run scripts/new-game.ts",
     "smoke": "bun run scripts/smoke.ts",
+    "bench": "bun run scripts/bench.ts",
     "export-game": "bun run scripts/export-game.ts"
   },
   "devDependencies": {

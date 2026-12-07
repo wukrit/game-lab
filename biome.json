@@ -8,6 +8,7 @@
       "!**/exports",
       "!**/artifacts",
       "!**/.smoke",
+      "!**/.bench",
       "!**/vendor"
     ]
   },

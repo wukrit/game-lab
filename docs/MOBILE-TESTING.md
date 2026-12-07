@@ -55,3 +55,11 @@ bun run smoke <slug> --mobile
 ```
 
 Screenshots are saved to `.smoke/<slug>/mobile-01-initial.png`, `mobile-02-stepped.png`, and `mobile-03-overview.png`.
+
+## Native Packaging Notes (iOS, macOS, Windows)
+
+`bun run export-game <slug>` produces a self-contained relative-path bundle (`exports/<slug>/`) that can be wrapped natively with performance matching Safari/Chrome:
+
+- **iOS:** Capacitor or a thin Swift `WKWebView` wrapper (same WebKit + Nitro JIT + Metal WebGPU/WebGL2 as iOS Safari, plus native `CoreHaptics`, orientation lock, and instant offline disk loads).
+- **macOS & Windows:** **Tauri v2** (~8 MB overhead; `WKWebView` on macOS, WebView2 Chromium on Windows) or **Electron** (~120 MB; one pinned Chromium + Dawn WebGPU across macOS/Windows/SteamOS and reliable Steamworks/Overlay support).
+- **Critical WebGPU rule:** Never load packaged games over `file://` — WebGPU (`navigator.gpu`) requires a secure context (`https://localhost`, `https://tauri.localhost`, or a privileged scheme) or Three.js silently falls back to WebGL2.

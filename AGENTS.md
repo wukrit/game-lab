@@ -13,6 +13,7 @@ bun run check                              # typecheck + biome lint + game manif
 bun test                                   # fast deterministic simulation tests (Bun test runner)
 bun run verify                             # check + test
 bun run smoke <slug> [--mobile]            # headless Playwright (?forceWebGL=1) boot/error/pixel/3x-leak + screenshots
+bun run bench <slug> [--quick] [--mobile]  # headless Playwright frame-time, sim CPU & draw-call benchmark -> .bench/
 bun run export-game <slug>                 # standalone relative-path build + itch.io zip in exports/
 ```
 

@@ -22,7 +22,7 @@ export interface LabRenderer {
 export async function createWebGPURenderer(options: RendererOptions): Promise<LabRenderer> {
   const urlParams = parseLabParams()
   const forceWebGL = options.forceWebGL ?? urlParams.forceWebGL
-  const maxPixelRatio = options.maxPixelRatio ?? 2
+  const maxPixelRatio = options.maxPixelRatio ?? urlParams.rs ?? 2
 
   const renderer = new WebGPURenderer({
     canvas: options.canvas,

@@ -1,0 +1,57 @@
+{
+  "generator": "tools/helm-forma/build.sh",
+  "forma_version": "0.4.4",
+  "forma_commit": "f5cb42d815fbd62818d0bb5935a55d00fd4b772e",
+  "sources": {
+    "fittings": {
+      "source_sha256": "09c98bb0d9c8f20ed883efe608de75e1e7bd3ce268bd1896e50d79aa6440f0e3",
+      "glb_sha256": "a49462f891a5d909f66c40acb0b0cc63e575ea0b2fc657671ccfd3caac7291ca",
+      "glb_bytes": 325748
+    },
+    "fort": {
+      "source_sha256": "cfb57b82f6d346daca9a5a77082d1cbd055cd61ad955fffd988e9aa7fc36d65b",
+      "glb_sha256": "f06bff43f42dd31cc26fc885037d45ac8bdb0793028d2f7fcd834b39a6d027d7",
+      "glb_bytes": 88924
+    },
+    "hulk": {
+      "source_sha256": "42b07333883c59966ed2dc06d868be61ba1103935cb407b87f6d48cbb30564d7",
+      "glb_sha256": "1c8bc3211bc62563b6575e94e11140b10d7406ee8d5f4c8d64483522c355357a",
+      "glb_bytes": 81548
+    },
+    "island_props": {
+      "source_sha256": "37c3585707afe2e14056273a92417b525c79ea79e04dc9c15e962aa3c02d07a2",
+      "glb_sha256": "0c36121e9dc2bd7f9d9fe3638b19bebe885b2bc2da73fecfcf0d2739514dcb9b",
+      "glb_bytes": 41964
+    },
+    "jetty": {
+      "source_sha256": "54916552479a06c712f7a59a3a953736a18b6eb007dfa0d76953e3ec4c2eb580",
+      "glb_sha256": "d8d5f6b9c84268ee92c3fa286cf23b35a4020307edee11f887905810337402b1",
+      "glb_bytes": 73096
+    },
+    "lighthouse": {
+      "source_sha256": "bf1fefdda26d6589238e45076a96b22fa1318535c6bf2d4c4fcf8e4a43811631",
+      "glb_sha256": "830ed672eee6b7f1bd3f36592dd0010c438dfe63e9decb04e2cccc17506e2518",
+      "glb_bytes": 78640
+    },
+    "ship_brigantine": {
+      "source_sha256": "55e5466041480cfe3a7fe2458d192980857b4c7642e7e4e10217a00de5127da6",
+      "glb_sha256": "1bd079c17f3b7f4a05a7ce512187d0ff0cbe5e355de88fdf099eb67e831f3262",
+      "glb_bytes": 926444
+    },
+    "ship_galleon": {
+      "source_sha256": "da007ec633cb157a9babe1722eb27c7dff53578ea7840d4889351f09520fa2f5",
+      "glb_sha256": "e5ae1b3ed1c7274a6fa0d91f53850e6a35579db784ffc480e2c19548584838ae",
+      "glb_bytes": 869000
+    },
+    "ship_sloop": {
+      "source_sha256": "6c3b7ed931d01e5e5c2c3ec9dbe636594e6cd3175b63f1dfa140d03152546af1",
+      "glb_sha256": "d9484f6f8a1e2bd4df4b3c375f31a66cdbe643ddf463c13ad96792b36c8bf246",
+      "glb_bytes": 527376
+    },
+    "wreck": {
+      "source_sha256": "742eab688823bd082c0641f4a6c5a005b2a74648517bf2dfafeeeac0d98b87d2",
+      "glb_sha256": "a258a0565ea27ab982505dabfd51b407f1bdc096c0441531681fda0f8960389c",
+      "glb_bytes": 141524
+    }
+  }
+}

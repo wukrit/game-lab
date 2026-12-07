@@ -39,6 +39,10 @@ export interface GameBridge {
 - `?paused=1` — starts with the live loop paused so `window.__GAME__.step(n)` has full frame control.
 - `?t=<seconds>` — optional initial simulation/shader time for deterministic frame capture.
 - `?debug=1` — auto-opens `@lab/debug` (Three.js `Inspector` + Tweakpane) in dev mode.
+- `?rs=<n>` — overrides the device-pixel-ratio cap (clamped to `0.5..3`) for render-scale experiments.
+- `?shadowq=off|low|med|high` — requests a shadow-quality tier (consumed by the game/tuning layer).
+- `?bench=1|quick` — hints that an automated benchmark run is in progress.
+- `?preset=<name>` — requests a named gameplay preset (game-specific).
 
 ## Running the Smoke & Screenshot Harness
 
@@ -60,6 +64,23 @@ Screenshots are written to `.smoke/<slug>/` (gitignored):
 - `03-overview.png` — from the `overview` camera preset (when registered)
 
 Inspect these PNGs visually whenever changing camera framing, lighting, geometry, or shaders.
+
+## Automated Benchmarks
+
+`bun run bench <slug>` boots a game in headless Chromium, then measures real wall-clock frame
+times (`requestAnimationFrame`), step CPU time, and renderer counters for every bench segment.
+Games opt into richer results by implementing the optional bridge methods:
+
+```ts
+describeBench?(): { name: string; segments: BenchSegmentSpec[]; quick: string[] }
+runBenchSegment?(id: string): Promise<BenchSegmentStats> | BenchSegmentStats
+setBenchOptions?(opts: BenchOptions): Promise<void> | void
+```
+
+Without them the runner falls back to a default 180-tick segment driven by
+`step(1)` per animation frame. Options: `--quick`, `--mobile`, `--webgpu`, `--rs <n>`,
+`--shadowq <q>`, `--preset <p>`, `--out <path>`, `--url <baseUrl>`. JSON reports are written to
+`.bench/<slug>-<timestamp>.json` (gitignored).
 
 ## Headless Chromium & SwiftShader Notes
 

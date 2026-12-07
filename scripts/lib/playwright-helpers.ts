@@ -27,14 +27,14 @@ function resolveChromiumExecutable(): string | undefined {
   return undefined
 }
 
-export async function launchSmokeBrowser(): Promise<Browser> {
+export async function launchSmokeBrowser(extraArgs: string[] = []): Promise<Browser> {
   const executablePath = resolveChromiumExecutable()
   const needsShortTmp =
     process.platform === 'linux' && (process.env.TMPDIR ?? '').length > 40 && existsSync('/tmp')
   return chromium.launch({
     headless: true,
     executablePath,
-    args: HEADLESS_WEBGL_ARGS,
+    args: [...HEADLESS_WEBGL_ARGS, ...extraArgs],
     env: needsShortTmp ? { ...process.env, TMPDIR: '/tmp' } : undefined,
   })
 }

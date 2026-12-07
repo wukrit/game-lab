@@ -24,6 +24,7 @@ Open the printed local URL (default `http://localhost:5173/`) to browse the gall
 | `bun test`                                          | Run fast deterministic simulation unit tests                                          |
 | `bun run verify`                                    | Run `check` + `test`                                                                  |
 | `bun run smoke <slug> [--mobile]`                   | Run Playwright boot, pixel, 3× leak & screenshot check (`--mobile` for 390×844 touch) |
+| `bun run bench <slug> [--quick] [--mobile]`         | Run Playwright frame-time, sim CPU, and draw-call benchmark (writes `.bench/*.json`)  |
 | `bun run export-game <slug>`                        | Build standalone relative-path bundle + itch.io zip in `exports/`                     |
 
 ## Documentation

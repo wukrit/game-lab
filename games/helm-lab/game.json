@@ -1,0 +1,28 @@
+{
+  "$schema": "../../schemas/game.schema.json",
+  "slug": "helm-lab",
+  "title": "Helm Lab",
+  "status": "playable",
+  "summary": "60 Hz cel-shaded sailing sandbox across a 12-island archipelago with three square-rigged ships, shared Gerstner swell, apparent wind, rowing, and anchor clubhauls.",
+  "template": "action-physics",
+  "tags": ["webgpu", "sailing", "physics", "tsl", "mobile"],
+  "controls": [
+    { "keys": "W / S (or Hoist / Reef)", "action": "Raise / lower sails" },
+    { "keys": "A / D (or Helm Slider)", "action": "Steer port / starboard" },
+    { "keys": "Q / E", "action": "Trim yards port / starboard (manual trim)" },
+    { "keys": "T", "action": "Toggle auto-trim" },
+    { "keys": "B (or Back)", "action": "Back sails / heave-to (hold)" },
+    { "keys": "X / Shift (or Row)", "action": "Steady sweeps / hold for hard rowing" },
+    { "keys": "Space / Anchor", "action": "Drop / raise bow anchor (clubhaul turn)" },
+    { "keys": "1 / 2 / 3", "action": "Switch ship: Sloop / Brigantine / Galleon" },
+    { "keys": "C", "action": "Cycle camera (Chase / Helm / Broadside / Overview)" },
+    { "keys": "G", "action": "Toggle 3D buoyancy, wind, sail & gun-line gizmos" },
+    { "keys": "M", "action": "Mute / unmute ocean, wind and splash audio" },
+    { "keys": "P", "action": "Pause / resume" },
+    { "keys": "R", "action": "Reset ship" },
+    { "keys": "F2", "action": "Toggle debug orbit camera (debug)" }
+  ],
+  "order": 15,
+  "featured": true,
+  "listed": true
+}
