@@ -16,7 +16,7 @@ export interface SailBand {
 
 export interface SailPalettePreset {
   preset: ShipPreset
-  /** Warm off-white canvas every class shares (`Color.html("#e8dac0")` in view.gd). */
+  /** Warm off-white canvas every class shares (`Color.html("#fff0d2")` in view.gd). */
   baseCloth: string
   /** Accent stripe painted across the canvas. */
   stripe: string
@@ -33,41 +33,41 @@ export interface SailPalettePreset {
   }
 }
 
-export const SAIL_CANVAS = '#e8dac0'
+export const SAIL_CANVAS = '#fff0d2'
 
 export const SAIL_PALETTES: Record<ShipPreset, SailPalettePreset> = {
   sloop: {
     preset: 'sloop',
     baseCloth: SAIL_CANVAS,
-    stripe: '#c0392b',
-    accent: '#c0392b',
+    stripe: '#cf2835',
+    accent: '#cf2835',
     emission: '#7a1220',
     bandA: { center: 0.52, width: 0.24 },
     bandB: { center: 0.91, width: 0.1 },
     headsails: 2,
-    pennant: { color: '#c0392b', glow: '#7a1220' },
+    pennant: { color: '#cf2835', glow: '#7a1220' },
   },
   brigantine: {
     preset: 'brigantine',
     baseCloth: SAIL_CANVAS,
-    stripe: '#1f8a8a',
-    accent: '#1f8a8a',
+    stripe: '#007f84',
+    accent: '#007f84',
     emission: '#0c3b3b',
     bandA: { center: 0.5, width: 0.17 },
     bandB: { center: 0, width: 0 },
     headsails: 1,
-    pennant: { color: '#1f8a8a', glow: '#0c3b3b' },
+    pennant: { color: '#007f84', glow: '#0c3b3b' },
   },
   galleon: {
     preset: 'galleon',
     baseCloth: SAIL_CANVAS,
-    stripe: '#26262e',
-    accent: '#26262e',
+    stripe: '#222641',
+    accent: '#222641',
     emission: '#101014',
     bandA: { center: 0.43, width: 0.11 },
     bandB: { center: 0.74, width: 0.11 },
     headsails: 1,
-    pennant: { color: '#26262e', glow: '#101014' },
+    pennant: { color: '#222641', glow: '#101014' },
   },
 }
 

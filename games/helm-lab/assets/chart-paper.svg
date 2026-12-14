@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Weathered chart paper</title>
+  <filter id="fibres" x="0" y="0" width="1" height="1">
+    <feTurbulence type="fractalNoise" baseFrequency=".45 .31" numOctaves="3" seed="31" stitchTiles="stitch"/>
+    <feColorMatrix values="0 0 0 0 .34  0 0 0 0 .16  0 0 0 0 .04  .45 .45 .45 0 -.61"/>
+  </filter>
+  <rect width="256" height="256" filter="url(#fibres)"/>
+  <g fill="none" stroke="#6f441a" opacity=".16">
+    <path d="m40 14 6 1m158 94-8 4m-46-64 3 1M30 201l-4 1m40-40 3 1m67-56-2 1m-3 137 6-2"/>
+    <path stroke-width="2" d="m230 32 1 0m-142 79 2 0m89 76 1 1m-4 3 1 0M6 57l2 1"/>
+  </g>
+</svg>

@@ -26,7 +26,9 @@ import type {
   Vec3,
 } from './types.ts'
 import { MS_TO_KNOTS } from './types.ts'
-import { WAVE_LOOP_PERIOD } from './waves.ts'
+import { gustFactor, type WeatherSample } from './weather.ts'
+
+export { gustFactor }
 
 /**
  * Apparent-wind sails, per-rig polar drive/side coefficients and yard trim.
@@ -47,12 +49,6 @@ export const IRONS_DEG = 18
 export function windToDir(windToDeg: number): Vec3 {
   const radians = degToRad(windToDeg)
   return vec3(Math.sin(radians), 0, -Math.cos(radians))
-}
-
-/** Periodic deterministic gust on the shared wave loop: 1.0 +/- 0.13. */
-export function gustFactor(wrappedT: number): number {
-  const phase = (Math.PI * 2) / WAVE_LOOP_PERIOD
-  return 1 + 0.08 * Math.sin(phase * 3 * wrappedT) + 0.05 * Math.sin(phase * 7 * wrappedT)
 }
 
 /** Minimum smooth-step wind shadow across every island lee, down to SHADOW_MIN. */
@@ -77,7 +73,12 @@ export function windShadowFactor(
     const width = island.radius * (1.15 - 0.35 * (downwind / rangeLimit))
     if (width <= 0) continue
     const edge = smoothstep(width * SHADOW_INNER, width, lateral)
-    factor = Math.min(factor, lerp(SHADOW_MIN, 1, edge))
+    // Fade in across the island and out over the last two radii. Cutting
+    // straight from 28% to full wind here used to throw the helm sideways.
+    const shelter =
+      smoothstep(0, island.radius, downwind) *
+      (1 - smoothstep(island.radius * 3, rangeLimit, downwind))
+    factor = Math.min(factor, lerp(1, SHADOW_MIN, (1 - edge) * shelter))
   }
   return factor
 }
@@ -146,10 +147,11 @@ export function applySails(
   config: ShipConfig,
   input: HelmInput,
   scenario: ScenarioSpec,
-  wrappedT: number,
+  elapsed: number,
   dt: number,
   out: StepOutput,
   telemetry: Telemetry,
+  weather?: WeatherSample,
 ): void {
   const basis = basisFromQuat(hull.quat)
   const hullForward = vec3(-basis.z.x, -basis.z.y, -basis.z.z)
@@ -171,9 +173,9 @@ export function applySails(
   const invScale = 1 / speedScale
   let baseWind = scenario.windSpeedMs
   if (config.wind_speed_override >= 0) baseWind = config.wind_speed_override
-  const windDir = windToDir(scenario.windToDeg)
+  const windDir = windToDir(weather?.windToDeg ?? scenario.windToDeg)
   const shadow = windShadowFactor(hull.pos, windDir, scenario.islands)
-  const trueSpeed = baseWind * gustFactor(wrappedT) * shadow
+  const trueSpeed = baseWind * (weather?.windScale ?? gustFactor(elapsed)) * shadow
   const trueTo = vec3(windDir.x * trueSpeed, 0, windDir.z * trueSpeed)
   const appTo = vec3(trueTo.x - hull.vel.x * invScale, 0, trueTo.z - hull.vel.z * invScale)
   const appSpeed = lengthVec3(appTo)
@@ -251,8 +253,11 @@ export function applySails(
   // Backed canvas reverses drive against the water-relative surge, clamped at 0.25 of a metre
   // per second astern so a ship already running backwards cannot be accelerated without limit.
   const vFwd = dotVec3(hull.vel, forward) * invScale
-  const driveEff = lerp(drive * efficiency, -0.45 * clamp(vFwd / 1, -0.25, 1), backed)
-  const sideEff = side * lerp(efficiency, 0.5, backed)
+  // Keep a satisfying reach in the lighter trades. Spare the helm the extra
+  // sideways kick from the top end of a gust without suppressing acceleration.
+  const lift = 1 + 0.49 * (1 - smoothstep(7.9, 11, baseWind))
+  const driveEff = lerp(drive * efficiency * lift, -0.45 * clamp(vFwd / 1, -0.25, 1), backed)
+  const sideEff = side * lerp(efficiency, 0.5, backed) * (1 - 0.33 * smoothstep(9, 16, appSpeed))
 
   let driveForce = vec3()
   let sideForce = vec3()

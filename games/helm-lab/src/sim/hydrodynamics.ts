@@ -196,7 +196,13 @@ export function applyHydrodynamics(
   const flowSq = config.min_steer_flow * config.min_steer_flow
   const qRLat = 0.5 * RHO_WATER * config.rudder_area * vRSq
   const qRScull = 0.5 * RHO_WATER * config.rudder_area * Math.max(flowSq - vRSq, 0)
-  const fRLat = -(qRLat * clR + qRScull * scullCl) * speedScale
+  // A progressive assist gives the rudder authority on lighter air reaches.
+  // Use the rate-limited angle so small helm inputs stay smooth. Taper the
+  // assist out of stronger winds where the hull already turns readily.
+  const hardOver =
+    Math.abs(telemetry.rudderAngleRad) / Math.max(0.01, degToRad(config.rudder_max_deg))
+  const assist = 1 + 1.15 * hardOver * clamp((24 - telemetry.trueWindSpeedKnots) / 5, 0, 1)
+  const fRLat = -(assist * qRLat * clR + qRScull * scullCl) * speedScale
   const cdR = RUDDER_CD0 + (clR * clR) / (Math.PI * RUDDER_OSWALD * RUDDER_AR)
   let fRDrag = 0.5 * RHO_WATER * config.rudder_area * vRSpeed * vRFwd * cdR
   fRDrag *= speedScale

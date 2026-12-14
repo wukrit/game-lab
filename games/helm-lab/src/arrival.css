@@ -1,0 +1,170 @@
+.harbor-arrival,
+#nautical-chart.is-landing .chart-book,
+body:has(#nautical-chart.is-landing) :is(.hh-root, #hud, #preset-banner) {
+  display: none;
+}
+#nautical-chart.is-landing::backdrop {
+  background: linear-gradient(0deg, #001827b8, transparent 60%);
+}
+#nautical-chart.is-landing {
+  align-items: end;
+}
+.is-landing .harbor-arrival {
+  display: block;
+  width: min(100%, 440px);
+  max-height: 100%;
+  overflow: auto;
+  padding-top: 36px;
+}
+.harbor-card {
+  border: 1px solid #f1c781;
+  border-radius: 19px;
+  padding: 16px 18px 4px;
+  color: #ffefcb;
+  background: linear-gradient(160deg, #19495afa, #081f30fc 80%);
+  text-align: center;
+  box-shadow:
+    inset 0 0 0 4px #0b2e3b,
+    inset 0 0 0 5px #dbb67750;
+}
+.harbor-seal {
+  display: block;
+  width: 68px;
+  margin: -49px auto 10px;
+  filter: drop-shadow(0 3px 4px #0005);
+}
+.harbor-card h2 {
+  font:
+    600 27px / 1.1 Georgia,
+    serif;
+  margin: 7px 0 10px;
+}
+.harbor-card p {
+  font-size: 14px;
+  line-height: 1.4;
+  color: #d6ecf1;
+  margin: 7px 0;
+}
+.harbor-card .keeper-thanks {
+  color: #ffefcb;
+  font:
+    italic 17px / 1.26 Georgia,
+    serif;
+}
+.keeper-thanks b {
+  white-space: nowrap;
+}
+.gift {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: center;
+  padding: 9px 0;
+  margin-top: 12px;
+  border-block: 1px solid #eaca804d;
+  background: #05243570;
+  font:
+    600 18px Georgia,
+    serif;
+  text-align: left;
+}
+.landing-actions {
+  display: grid;
+  grid-template-columns: 1.7fr 1fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+#nautical-chart .landing-actions button {
+  padding: 5px;
+}
+#nautical-chart .port-map {
+  background: transparent;
+  border: 0;
+  color: #addef1;
+  font-size: 13px;
+}
+@media (orientation: landscape) {
+  #nautical-chart.is-landing {
+    align-items: center;
+    justify-items: end;
+  }
+  .is-landing .harbor-arrival {
+    width: min(38vw, 365px);
+  }
+  #nautical-chart.is-landing::backdrop {
+    background: linear-gradient(-90deg, #001827b8, transparent 58%);
+  }
+}
+@media (max-height: 700px) {
+  .harbor-card {
+    padding: 10px 12px 0;
+  }
+  .harbor-card h2 {
+    font-size: 22px;
+    margin: 5px 0;
+  }
+  .harbor-card p {
+    font-size: 13px;
+    line-height: 1.25;
+    margin: 5px 0;
+  }
+  .harbor-card .keeper-thanks {
+    font-size: 15px;
+  }
+  .harbor-seal {
+    width: 48px;
+    margin: -35px auto 5px;
+  }
+  .gift {
+    padding: 5px;
+    margin-top: 6px;
+    font-size: 16px;
+  }
+  .landing-actions {
+    margin-top: 7px;
+  }
+}
+@media (max-height: 450px) {
+  .harbor-seal {
+    display: none;
+  }
+  .is-landing .harbor-arrival {
+    width: min(46vw, 350px);
+    padding-top: 0;
+  }
+  .harbor-card .keeper-thanks {
+    font-size: 14px;
+  }
+  .harbor-card h2 {
+    font-size: 20px;
+  }
+  #nautical-chart .harbor-card small {
+    font-size: 9px;
+    letter-spacing: 0.04em;
+  }
+  #nautical-chart .harbor-card button {
+    min-height: 36px;
+    font-size: 12px;
+    padding: 3px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .harbor-card {
+    animation: moor 0.45s ease-out;
+  }
+  .harbor-seal {
+    animation: seal 0.7s ease-out;
+  }
+  @keyframes moor {
+    from {
+      transform: translateY(18px);
+      opacity: 0;
+    }
+  }
+  @keyframes seal {
+    from {
+      transform: rotate(-27deg) scale(1.35);
+      opacity: 0;
+    }
+  }
+}

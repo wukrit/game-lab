@@ -8,10 +8,7 @@
     />
     <meta name="theme-color" content="#0b1a2a" />
     <title>Helm Lab — game-lab</title>
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b1a2a'/%3E%3Cpath d='M2 11h12l-2 2H4z' fill='%2338bdf8'/%3E%3Cpath d='M8 3v8M8 4l4 2-4 2' stroke='%23eef3fc' stroke-width='1.2' fill='none'/%3E%3C/svg%3E"
-    />
+    <link rel="icon" type="image/svg+xml" href="./assets/windrose.svg" />
     <style>
       html,
       body {
@@ -51,20 +48,19 @@
         box-sizing: border-box;
         display: flex;
         flex-direction: column;
-        gap: 3px;
-        width: fit-content;
+        gap: 7px;
+        width: 300px;
         max-width: calc(
           100vw - 20px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
         );
-        padding: 8px 10px;
-        border: 1px solid rgba(107, 217, 255, 0.2);
-        border-radius: 12px;
-        background: rgba(9, 18, 28, 0.8);
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
+        padding: 13px 15px;
+        border: 1px solid #f5c875ad;
+        border-radius: 16px;
+        background: linear-gradient(135deg, #13394def, #061926ed);
+        box-shadow: inset 0 2px #d8f9ff10, 0 6px 18px #00132245;
         color: #eef6ff;
-        font-size: 11px;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
         line-height: 1.2;
         pointer-events: none;
       }
@@ -72,7 +68,7 @@
       .hud-top {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 12px;
         min-width: 0;
       }
 
@@ -101,7 +97,7 @@
 
       #speed {
         color: #eef6ff;
-        font-size: 26px;
+        font-size: 30px;
         font-weight: 800;
         font-variant-numeric: tabular-nums;
         letter-spacing: -0.02em;
@@ -115,7 +111,7 @@
 
       #pos-chip {
         margin-left: auto;
-        padding: 1px 6px;
+        padding: 2px 7px;
         border: 1px solid rgba(79, 216, 255, 0.7);
         border-radius: 999px;
         background: rgba(79, 216, 255, 0.2);
@@ -183,7 +179,6 @@
 
       #meta-row,
       #ship-row,
-      #hud-hint,
       #debug-line {
         min-width: 0;
         overflow: hidden;
@@ -192,19 +187,83 @@
       }
 
       #meta-row {
-        color: #9cb8cc;
-        font-size: 10px;
+        padding-top: 7px;
+        border-top: 1px solid #ffe3a936;
+        font-size: 12px;
       }
 
       #ship-row {
         display: flex;
         align-items: baseline;
+        gap: 10px;
+        font-size: 12px;
+      }
+
+      /* Gunnery row: target count and the live broadside side / reload / flooded state. */
+      #gun-row {
+        display: flex;
+        align-items: center;
         gap: 6px;
-        font-size: 10px;
+        min-width: 0;
+        font-size: 11px;
+        line-height: 1.25;
+      }
+
+      .hud-pill {
+        padding: 2px 7px;
+        border: 1px solid rgba(156, 184, 204, 0.3);
+        border-radius: 999px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+      }
+
+      #targets-pill {
+        color: #9cb8cc;
+        background: rgba(156, 184, 204, 0.1);
+        font-variant-numeric: tabular-nums;
+      }
+
+      #gun-pill {
+        min-width: 0;
+        overflow: hidden;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #ffda8d;
+        background: rgba(201, 176, 106, 0.12);
+        border-color: rgba(201, 176, 106, 0.45);
+        text-overflow: ellipsis;
+      }
+
+      #gun-pill.ready {
+        color: #4ade80;
+        background: rgba(74, 222, 128, 0.14);
+        border-color: rgba(74, 222, 128, 0.55);
+      }
+
+      #gun-pill.reloading {
+        color: #f5c453;
+        background: rgba(245, 181, 11, 0.14);
+        border-color: rgba(245, 181, 11, 0.5);
+      }
+
+      #gun-pill.awash {
+        color: #f05252;
+        background: rgba(240, 82, 82, 0.14);
+        border-color: rgba(240, 82, 82, 0.6);
+      }
+
+      #gun-pill.locked {
+        border-color: rgba(246, 196, 83, 0.9);
+        box-shadow: 0 0 6px rgba(246, 196, 83, 0.45);
       }
 
       #preset-name {
-        color: #c9b06a;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #ffda8d;
       }
 
       #sail-text {
@@ -217,13 +276,37 @@
       }
 
       #hud-hint {
-        margin-top: 1px;
-        color: #7793ad;
-        font-size: 10px;
+        position: fixed;
+        bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+        left: 50%;
+        transform: translateX(-50%);
+        box-sizing: border-box;
+        max-width: calc(100vw - 32px);
+        width: max-content;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px 14px;
+        padding: 9px 14px;
+        border-radius: 16px;
+        border: 1px solid #f5c87582;
+        background: #071e2fdf;
+        box-shadow: 0 4px 16px #00122238;
+        font-size: 11px;
+        font-weight: 600;
       }
 
-      .hint-compact {
-        display: none;
+      #hud-hint span { white-space: nowrap; }
+      kbd {
+        display: inline-block;
+        padding: 2px 5px;
+        margin-right: 2px;
+        border-radius: 4px;
+        border: 1px solid #d8f9ff26;
+        border-bottom-width: 2px;
+        background: #d8f9ff12;
+        color: #ffdc96;
+        font: 700 10px system-ui, sans-serif;
       }
 
       #debug-line {
@@ -236,15 +319,12 @@
       }
 
       /*
-       * Touch layout: the chip bar (TRIM / CAM / SHIP / RESET) owns the top strip and is 44 px
-       * tall, so the HUD card drops below it instead of sitting underneath the chips. Keyboard
-       * hints are pointless with fingers on the glass.
+       * Touch controls replace the desktop card and its shortcuts.
        */
       body.helm-touch-active #hud {
-        top: calc(62px + env(safe-area-inset-top, 0px));
-        max-width: calc(
-          100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
-        );
+        display: none;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
       }
 
       body.helm-touch-active #hud-hint {
@@ -282,9 +362,9 @@
         transform: translateX(-50%) translateY(0);
       }
 
-      /* The banner clears the lowered HUD card too (rose 56 + rows + debug line). */
+      /* The banner pops under the Dynamic Island, never on the horizon. */
       body.helm-touch-active #preset-banner {
-        top: calc(190px + env(safe-area-inset-top, 0px));
+        top: calc(max(12px, env(safe-area-inset-top, 0px)) + 70px);
       }
 
       #loading-splash {
@@ -292,14 +372,93 @@
         inset: 0;
         z-index: 40;
         display: flex;
+        flex-direction: column;
         align-items: center;
         justify-content: center;
+        gap: 10px;
+        padding: 24px;
         background: radial-gradient(circle at 50% 42%, #123a52 0%, #0b1a2a 68%);
         color: #d7ecff;
         font-size: 15px;
         letter-spacing: 0.06em;
+        text-align: center;
         pointer-events: none;
         transition: opacity 0.42s ease;
+      }
+
+      #loading-splash img { filter: drop-shadow(0 6px 11px #04141e90); }
+
+      #loading-splash strong {
+        margin-bottom: 16px;
+        color: #ffe5af;
+        font: bold 32px Georgia, serif;
+        letter-spacing: 0.13em;
+        text-transform: uppercase;
+      }
+
+      #loading-splash.has-error {
+        pointer-events: auto;
+      }
+
+      #loading-detail {
+        color: rgba(156, 184, 204, 0.86);
+        font-size: 12px;
+        letter-spacing: 0.04em;
+      }
+
+      #loading-error {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        max-width: min(360px, 100%);
+        margin-top: 6px;
+        padding: 12px 14px;
+        border: 1px solid rgba(255, 107, 107, 0.45);
+        border-radius: 12px;
+        background: rgba(6, 19, 31, 0.82);
+        color: #ffd7d7;
+        font-size: 12px;
+        letter-spacing: 0.01em;
+        line-height: 1.45;
+        user-select: text;
+        -webkit-user-select: text;
+      }
+
+      #loading-error[hidden] {
+        display: none;
+      }
+
+      #loading-error-msg {
+        max-width: 100%;
+        margin: 0;
+        overflow-wrap: anywhere;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        white-space: pre-wrap;
+      }
+
+      .loading-actions {
+        display: flex;
+        gap: 8px;
+      }
+
+      .loading-btn {
+        padding: 8px 14px;
+        border: 1px solid rgba(79, 217, 255, 0.55);
+        border-radius: 999px;
+        background: rgba(79, 217, 255, 0.16);
+        color: #eef6ff;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        cursor: pointer;
+      }
+
+      .loading-btn-alt {
+        border-color: rgba(245, 196, 84, 0.65);
+        background: rgba(245, 196, 84, 0.18);
+        color: #ffe6a8;
       }
 
       #loading-splash.hidden {
@@ -313,7 +472,7 @@
       @media (max-width: 1200px) {
         /* Narrower screens put the banner below the HUD card instead of over it. */
         #preset-banner {
-          top: calc(154px + env(safe-area-inset-top, 0px));
+          top: calc(198px + env(safe-area-inset-top, 0px));
           font-size: 12px;
         }
       }
@@ -334,7 +493,7 @@
         }
 
         #preset-banner {
-          top: calc(190px + env(safe-area-inset-top, 0px));
+          top: calc(225px + env(safe-area-inset-top, 0px));
         }
 
         #wind-rose {
@@ -365,22 +524,8 @@
           font-size: 9px;
         }
 
-        .hint-full {
-          display: none;
-        }
-
-        .hint-compact {
-          display: inline;
-        }
-      }
-
-      @media (pointer: coarse) {
-        .hint-full {
-          display: none;
-        }
-
-        .hint-compact {
-          display: inline;
+        #gun-row {
+          font-size: 9px;
         }
       }
 
@@ -391,6 +536,24 @@
           transition: none;
         }
       }
+      #sound-invite, .hh-music {
+        color: #ffe5a5;
+        font: 700 13px system-ui, sans-serif;
+        cursor: pointer;
+        background: #0a263cef;
+        border: 1px solid #e4bb7999;
+        min-height: 42px;
+        padding: 0 16px;
+        border-radius: 24px;
+      }
+      #sound-invite {
+        position: fixed;
+        z-index: 26;
+        top: calc(82px + env(safe-area-inset-top));
+        left: 50%;
+        transform: translateX(-50%);
+      }
+      .hh-music { margin-top: 8px; width: 100%; border-radius: 10px; }
     </style>
   </head>
   <body>
@@ -418,18 +581,162 @@
         <span id="sail-text">Sail 0%</span>
         <span id="wind-text">Wind 0kt</span>
       </div>
+      <div id="hud-actions"></div>
+      <div id="gun-row">
+        <span id="targets-pill" class="hud-pill">TARGETS 0/7</span>
+        <span id="gun-pill" class="hud-pill ready">STBD ▶ · READY</span>
+      </div>
       <div id="hud-hint">
-        <span class="hint-full"
-          >WASD Sail | X/Shift Row | Q/E Trim | B Back | Space Anchor | C Cam | R Reset</span
-        >
-        <span class="hint-compact">WASD | X/Shift Row | B Back | Space Anchor | C Cam | R Reset</span>
+        <span><kbd>WASD</kbd> Sail</span>
+        <span><kbd>X / Shift</kbd> Row</span>
+        <span><kbd>Q E</kbd> Trim</span>
+        <span><kbd>B</kbd> Back</span>
+        <span><kbd>Space</kbd> Anchor</span>
+        <span><kbd>C</kbd> Camera</span>
+        <span><kbd>J</kbd> Music</span>
+        <span><kbd>R</kbd> Reset</span>
+        <span class="combat-hint"><kbd>LMB</kbd> Aim</span>
+        <span class="combat-hint"><kbd>Esc</kbd> Cancel aim</span>
+        <span class="combat-hint"><kbd>F</kbd> Fire</span>
+        <span class="combat-hint"><kbd>V</kbd> Side</span>
       </div>
       <div id="debug-line" hidden></div>
     </div>
 
     <div id="preset-banner"></div>
-    <div id="loading-splash">Loading fleet...</div>
+    <div id="loading-splash">
+      <img src="./assets/windrose.svg" width="90" height="90" alt="" />
+      <strong>Helm Lab</strong>
+      <div id="loading-status">Loading fleet...</div>
+      <div id="loading-detail">Loading modules…</div>
+      <div id="loading-error" hidden>
+        <pre id="loading-error-msg"></pre>
+        <div class="loading-actions">
+          <button id="loading-reload" class="loading-btn" type="button">Reload</button>
+          <button id="loading-webgl" class="loading-btn loading-btn-alt" type="button">
+            Try WebGL2
+          </button>
+        </div>
+      </div>
+    </div>
 
-    <script type="module" src="./src/main.ts"></script>
+    <script>
+      ;(() => {
+        const splash = document.getElementById('loading-splash')
+        const detail = document.getElementById('loading-detail')
+        const errorBox = document.getElementById('loading-error')
+        const errorMsg = document.getElementById('loading-error-msg')
+        const reloadBtn = document.getElementById('loading-reload')
+        const webglBtn = document.getElementById('loading-webgl')
+        let finished = false
+        let currentStage = 'Loading modules…'
+        const bootStartedAt = Date.now()
+
+        const paintStage = () => {
+          if (!detail || finished) return
+          const sec = Math.floor((Date.now() - bootStartedAt) / 1000)
+          detail.textContent = sec >= 2 ? `${currentStage} (${sec}s)` : currentStage
+        }
+        const stageTicker = window.setInterval(paintStage, 1000)
+
+        const report = (kind, message) => {
+          if (!location.port) return
+          try {
+            const payload = JSON.stringify({
+              kind,
+              stage: currentStage,
+              message,
+              ua: navigator.userAgent,
+              href: location.href,
+            })
+            if (navigator.sendBeacon) {
+              navigator.sendBeacon('/__client-log', payload)
+            } else {
+              fetch('/__client-log', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: payload,
+                keepalive: true,
+              }).catch(() => {})
+            }
+          } catch {}
+        }
+
+        const showError = (message) => {
+          if (finished) return
+          report('boot-error', message)
+          if (splash) splash.classList.add('has-error')
+          if (errorMsg) errorMsg.textContent = `[${currentStage}]\n${message}`
+          if (errorBox) errorBox.hidden = false
+        }
+
+        reloadBtn?.addEventListener('click', () => {
+          const url = new URL(location.href)
+          url.searchParams.set('cb', String(Date.now()))
+          location.replace(url.toString())
+        })
+        webglBtn?.addEventListener('click', () => {
+          const url = new URL(location.href)
+          url.searchParams.set('forceWebGL', '1')
+          location.replace(url.toString())
+        })
+
+        const watchdog = window.setTimeout(() => {
+          if (finished) return
+          showError(
+            'Still waiting after 35s. Tap Reload, or Try WebGL2 if Safari WebGPU stalled.',
+          )
+        }, 35000)
+
+        window.addEventListener('error', (event) => {
+          if (finished) return
+          const isOpaqueCrossOrigin =
+            !event.filename && !event.error && (event.message === 'Script error.' || !event.message)
+          if (isOpaqueCrossOrigin) {
+            // Safari extensions / in-app webviews can fire opaque "Script error." while ES
+            // modules are still loading normally; log it without blocking the splash.
+            report('window-error-ignored', event.message || 'Script error.')
+            return
+          }
+          const loc = event.filename ? ` (${event.filename}:${event.lineno}:${event.colno})` : ''
+          const msg = event.error?.stack || `${event.message || 'Script error'}${loc}`
+          showError(String(msg))
+        })
+        window.addEventListener('unhandledrejection', (event) => {
+          if (finished) return
+          const reason = event.reason
+          const msg =
+            reason && typeof reason === 'object' && 'stack' in reason
+              ? reason.stack
+              : String(reason)
+          showError(String(msg))
+        })
+
+        window.__HELM_BOOT__ = {
+          stage(label) {
+            currentStage = label
+            paintStage()
+          },
+          fail(err) {
+            const msg =
+              err && typeof err === 'object' && 'stack' in err
+                ? `${err.name || 'Error'}: ${err.message || ''}\n${err.stack}`
+                : String(err)
+            showError(String(msg))
+          },
+          done() {
+            finished = true
+            window.clearTimeout(watchdog)
+            window.clearInterval(stageTicker)
+            report('boot-ok', `ready in ${Date.now() - bootStartedAt}ms`)
+          },
+        }
+      })()
+    </script>
+    <script type="module">
+      import('./src/main.ts').catch((err) => {
+        window.__HELM_BOOT__?.fail(err)
+      })
+    </script>
   </body>
 </html>

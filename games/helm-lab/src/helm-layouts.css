@@ -1,0 +1,663 @@
+/* One design unit is a pixel on a 390px phone. Keep the thumb controls near
+   their edges on tablets and limit scaling on short or narrow screens. */
+.hh-root {
+  --u: clamp(0.82px, 100vw / 390, 1.12px);
+  --edge: #fcd287a3;
+  --foot: max(0px, env(safe-area-inset-bottom) + 8px - 25 * var(--u));
+  --top: env(safe-area-inset-top);
+  --shadow: drop-shadow(0 3px 1px #06192da1) drop-shadow(0 1px 4px #08203566);
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  color: #edf6ff;
+  font:
+    14px system-ui,
+    sans-serif;
+}
+.hh-root * {
+  box-sizing: border-box;
+}
+.hh-root button,
+.hh-wheel,
+.hh-sail-slot,
+.hh-shade {
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+.hh-root button {
+  color: inherit;
+  font: inherit;
+}
+/* chart-table drawer: the only blurred surface in the cockpit */
+.hh-backdrop {
+  touch-action: none;
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgba(2, 8, 14, 0.28);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.2s ease,
+    visibility 0.2s;
+}
+.hh-backdrop.hh-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+.hh-atmosphere {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.hh-atmosphere label {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  color: #e3c585;
+  font: 700 10px system-ui;
+  letter-spacing: 0.12em;
+}
+.hh-atmosphere select {
+  width: 100%;
+  color: #edf6ff;
+  color-scheme: dark;
+  padding: 6px 8px;
+  min-height: 40px;
+  font: 600 14px system-ui;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  background: #142d3f;
+  touch-action: manipulation;
+}
+.hh-drawer {
+  max-height: calc(
+    100dvh -
+    80px -
+    env(safe-area-inset-top, 0px) -
+    env(safe-area-inset-bottom, 0px)
+  );
+  overflow-y: auto;
+  touch-action: pan-y;
+  position: fixed;
+  z-index: 31;
+  left: max(12px, calc(env(safe-area-inset-left, 0px) + 8px));
+  right: max(12px, calc(env(safe-area-inset-right, 0px) + 8px));
+  top: calc(max(10px, env(safe-area-inset-top, 0px)) + 56px);
+  padding: 10px 12px 12px;
+  border-radius: 18px;
+  border: 1px solid var(--edge);
+  border-top-color: rgba(245, 196, 84, 0.36);
+  background: rgba(6, 19, 31, 0.9);
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-8px) scale(0.985);
+  transform-origin: 50% 0;
+  pointer-events: none;
+  transition:
+    opacity 0.2s ease,
+    transform 0.24s cubic-bezier(0.22, 0.8, 0.28, 1),
+    visibility 0.2s;
+}
+.hh-drawer.hh-open {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  pointer-events: auto;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.hh-drawer-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 1px 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.hh-drawer-head b {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: rgba(245, 196, 84, 0.82);
+}
+.hh-drawer-head span {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: rgba(237, 246, 255, 0.72);
+}
+.hh-drawer-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.hh-tile {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 44px;
+  padding: 0 8px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.075);
+  color: rgba(237, 246, 255, 0.93);
+  text-align: left;
+  touch-action: none;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease;
+}
+.hh-tile:active {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(245, 196, 84, 0.32);
+}
+.hh-tile svg {
+  flex: 0 0 auto;
+  display: block;
+}
+.hh-tile span {
+  min-width: 0;
+  display: block;
+}
+.hh-tile b {
+  display: block;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: rgba(245, 196, 84, 1);
+}
+.hh-tile i {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #edf6ff;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.hh-drawer-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 9px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  color: rgba(237, 246, 255, 0.79);
+  font-variant-numeric: tabular-nums;
+}
+.hh-drawer-foot b {
+  color: rgba(237, 246, 255, 0.7);
+  font-weight: 700;
+}
+
+.hh-root :is(.hh-deck, .hh-topright) button,
+.hh-root .hh-topright #chart-trigger,
+.hh-root .hh-deck #combat-toggle {
+  appearance: none;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.hh-root :is(.hh-deck, .hh-wind-wrap, .hh-topright, .hh-reticle) svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+  direction: ltr;
+  pointer-events: none;
+  font:
+    bold 13px Georgia,
+    serif;
+}
+.hh-root .hh-label {
+  font:
+    800 10px Arial,
+    sans-serif;
+  letter-spacing: 0.35px;
+}
+.hh-scrim,
+.hh-shade {
+  position: absolute;
+  inset: 0;
+}
+.hh-scrim {
+  background: linear-gradient(#00283b4d, transparent 18%, transparent 52%, #00223691);
+}
+.hh-wind-wrap,
+.hh-topright {
+  position: absolute;
+  top: var(--top);
+  height: calc(76 * var(--u));
+  filter: var(--shadow);
+}
+.hh-wind-wrap {
+  left: env(safe-area-inset-left);
+  width: calc(202 * var(--u));
+}
+.hh-wind-speed,
+.hh-tele-speed {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.hh-root .hh-warning {
+  fill: #991e12;
+  font-size: 9px;
+  letter-spacing: 0;
+}
+.hh-topright {
+  right: calc(11 * var(--u) + env(safe-area-inset-right));
+  display: flex;
+  align-items: center;
+  gap: calc(3 * var(--u));
+}
+.hh-root .hh-topright :is(#chart-trigger, .hh-menu) {
+  min-height: 44px;
+  width: max(44px, 44 * var(--u));
+  height: max(44px, 44 * var(--u));
+}
+.hh-root .hh-topright :where(#chart-trigger, .hh-menu) svg {
+  width: calc(44 * var(--u));
+  margin: auto;
+}
+.hh-target {
+  width: calc(76 * var(--u));
+  height: calc(32 * var(--u));
+  margin-inline-end: calc(4 * var(--u));
+}
+.hh-topright:has(.hh-menu.hh-open) {
+  z-index: 32;
+}
+.hh-topright:has(.hh-menu.hh-open) #chart-trigger {
+  pointer-events: none;
+}
+.hh-target text,
+.hh-aim-hit text,
+.hh-stage text {
+  font-size: 14px;
+}
+.hh-root.is-mirrored .hh-topright {
+  right: auto;
+  left: calc(11 * var(--u) + env(safe-area-inset-left));
+  flex-direction: row-reverse;
+}
+.hh-root.is-mirrored .hh-wind-wrap {
+  left: auto;
+  right: env(safe-area-inset-right);
+}
+.hh-root.is-mirrored .hh-wind-wrap,
+.is-mirrored .hh-dial,
+.is-mirrored :where(.hh-wind-wrap) text {
+  transform: scaleX(-1);
+}
+@media (max-width: 385px) {
+  .hh-topright {
+    gap: 0;
+    right: 2px;
+  }
+  .hh-root.is-mirrored .hh-topright {
+    left: 2px;
+  }
+  .hh-target {
+    margin: 0;
+    width: calc(70 * var(--u));
+  }
+}
+
+.hh-deck {
+  position: absolute;
+  inset: 0 env(safe-area-inset-right) var(--foot) env(safe-area-inset-left);
+}
+.hh-root.is-mirrored .hh-deck {
+  direction: rtl;
+  --lean: -1;
+}
+.hh-arc {
+  display: contents;
+}
+.hh-deck :is(.hh-micro, .hh-wheel, .hh-sail-slot, .hh-cancel, .hh-batt, .hh-aim-hit),
+.hh-root .hh-deck #combat-toggle {
+  position: absolute;
+  width: calc(var(--w) * var(--u));
+  height: calc(var(--h) * var(--u));
+  bottom: calc((var(--y) - var(--h) / 2) * var(--u));
+  filter: var(--shadow);
+}
+.hh-micro {
+  --w: 60;
+  --h: 56;
+  inset-inline-start: calc(35 * var(--u));
+  rotate: calc(var(--angle, 0deg) * var(--lean, 1));
+}
+.hh-root .hh-deck .hh-micro {
+  color: #0c293c;
+}
+.hh-root .hh-deck .hh-micro[aria-pressed="true"] {
+  color: #91251b;
+}
+.hh-anchor-btn {
+  --y: 212;
+  --angle: -8deg;
+}
+.hh-oars-btn {
+  --y: 134;
+  inset-inline-start: calc(14 * var(--u));
+}
+.hh-hold {
+  --y: 56;
+  --angle: 8deg;
+}
+.hh-oars-btn progress {
+  position: absolute;
+  bottom: -4px;
+  left: 10%;
+  width: 80%;
+  height: 5px;
+  accent-color: #55e299;
+}
+.hh-oars-btn progress.hh-tired {
+  accent-color: #f5533d;
+}
+.hh-checked,
+:is([aria-pressed="true"], [aria-expanded="true"]) .hh-off {
+  display: none;
+}
+:is([aria-pressed="true"], [aria-expanded="true"]) > svg .hh-checked,
+.hh-stage[aria-pressed="true"] .hh-checked {
+  display: inline;
+}
+.hh-wheel {
+  --w: 106;
+  --h: 106;
+  --y: 82;
+  inset-inline-end: calc(55 * var(--u));
+  border-radius: 50%;
+  cursor: grab;
+}
+.hh-wheel:active {
+  cursor: grabbing;
+}
+
+.hh-root .hh-deck #combat-toggle {
+  --w: 60;
+  --h: 60;
+  --y: 230;
+  --flag: url(#hh-ruby);
+  inset-inline-end: calc(22 * var(--u));
+  rotate: calc(6deg * var(--lean, 1));
+  color: #fff3c8;
+  touch-action: none;
+}
+.hh-root .hh-deck #combat-toggle[aria-expanded="true"] {
+  --flag: url(#hh-ink);
+}
+.hh-deck #combat-toggle span {
+  position: absolute;
+  top: 56%;
+  left: 0;
+  width: 100%;
+  text-align: center;
+  font:
+    bold calc(12 * var(--u)) / 1 Georgia,
+    serif;
+}
+.hh-batt,
+.hh-aim-hit {
+  --y: 259;
+}
+.hh-batt {
+  --w: 84;
+  --h: 54;
+  inset-inline-end: calc(179 * var(--u));
+}
+.hh-root .hh-deck .hh-batt svg {
+  height: calc(46 * var(--u));
+}
+.hh-batt text {
+  font-size: 16px;
+}
+.is-mirrored .hh-tail,
+.hh-batt[aria-pressed="true"] .hh-direction {
+  transform: scaleX(-1);
+}
+.hh-aim-hit {
+  --w: 74;
+  --h: 74;
+  inset-inline-end: calc(103 * var(--u));
+  border-radius: 50%;
+}
+.hh-aim-hit[aria-disabled="true"] {
+  filter: var(--shadow) saturate(0.65);
+}
+.hh-arc-rail,
+.hh-cancel,
+:where(.hh-aiming) .hh-sail-slot,
+.hh-reticle,
+.hh-aim-note,
+.hh-shade,
+.hh-boat {
+  display: none;
+}
+.hh-aiming :is(.hh-arc-rail, .hh-cancel),
+.hh-boat.hh-current,
+:where(.hh-selecting) .hh-shade {
+  display: block;
+}
+.hh-reticle,
+.hh-aim-note {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  font:
+    bold 15px Georgia,
+    serif;
+  color: #fff3c8;
+  filter: var(--shadow);
+}
+.hh-reticle {
+  width: 44px;
+  height: 44px;
+}
+.hh-aiming:not(.hh-cancelling) .hh-reticle,
+:where(.hh-cancelling) .hh-aim-note {
+  display: block;
+}
+.hh-reticle-label,
+.hh-aim-note {
+  border-radius: 9px;
+  border: 1.5px solid #ffcf74;
+  background: #102f3e;
+  padding: 3px 12px;
+  white-space: nowrap;
+}
+.hh-reticle-label {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+.hh-locked .hh-reticle-label {
+  background: #126448;
+}
+.hh-aim-note {
+  top: 37%;
+  left: 50%;
+  background: #7b2018;
+  padding: 8px 18px;
+}
+
+.hh-sail-slot,
+.hh-cancel {
+  --w: 88;
+  --h: 63;
+  --y: 61;
+  inset-inline-end: calc(183 * var(--u));
+}
+.hh-cancel {
+  color: #8c241c;
+}
+.hh-cancel text {
+  font-size: 17px;
+}
+.hh-cancelling .hh-cancel {
+  color: #fff3c8;
+}
+.hh-cancelling .hh-cancel svg > path:first-child {
+  fill: url(#hh-seal);
+  stroke: #fff3c8;
+}
+.hh-sailpill {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.hh-setting {
+  font-size: 15px;
+}
+.hh-boat {
+  fill: #0c293c;
+}
+.hh-shade {
+  z-index: 2;
+  background: linear-gradient(transparent 35%, #031b2bcb 95%);
+}
+.hh-selecting .hh-sail-slot {
+  z-index: 3;
+}
+.hh-selecting .hh-deck :is(.hh-micro, .hh-wheel, .hh-arc > *, #combat-toggle) {
+  opacity: 0.1;
+}
+#sail-fan {
+  pointer-events: none;
+  position: absolute;
+  left: 50%;
+  bottom: calc(28.5 * var(--u));
+  width: calc(310 * var(--u));
+  height: calc(155 * var(--u));
+  translate: -50% 0;
+  transform-origin: center bottom;
+}
+.is-mirrored #sail-fan,
+.is-mirrored .hh-stage text {
+  transform: scaleX(-1);
+}
+/* Let each slice own its entire face, including the transparent gaps between ink strokes. */
+.hh-stage {
+  --slice: url(#hh-paper);
+  --line: #ad7640;
+  color: #0c293c;
+  pointer-events: all;
+}
+.hh-stage.hh-highlight {
+  --slice: url(#hh-seal);
+  --line: #f9cb81;
+  color: #fff3c8;
+}
+.hh-stage:focus-visible {
+  outline: 2px solid #fff3c8;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hh-stage {
+    transition: scale 0.12s ease-out;
+  }
+  .hh-stage.hh-highlight:not([aria-pressed="true"]) {
+    scale: 1.045;
+  }
+}
+
+body.helm-touch-active #chart-prompt {
+  top: calc(env(safe-area-inset-top) + clamp(74px, 21vw, 88px));
+  background: #372417f5;
+  border-color: #deb272;
+  border-radius: 6px;
+  font:
+    bold 14px Georgia,
+    serif;
+}
+body.helm-touch-active #chart-prompt.chart-act {
+  background: url("../assets/chart-paper.svg"), linear-gradient(#ffecc1, #ecc68a);
+  color: #392519;
+  box-shadow:
+    inset 0 0 0 2px #ffe9bd,
+    inset 0 0 0 3px #926742,
+    0 3px 5px #08152355;
+}
+@media (min-height: 560px) {
+  body.helm-touch-active:not(.combat-open) #chart-prompt.chart-act {
+    top: auto;
+    bottom: calc(clamp(235px, 68vw, 300px) + env(safe-area-inset-bottom));
+  }
+}
+body:has(.hh-selecting, .hh-aiming) #chart-prompt {
+  visibility: hidden;
+}
+@media (max-height: 500px) {
+  .hh-root {
+    --u: 0.86px;
+    --foot: max(-9px, env(safe-area-inset-bottom) - 18px);
+  }
+  .hh-aim-hit,
+  .hh-batt {
+    --y: 202;
+  }
+  .hh-root .hh-deck #combat-toggle {
+    --y: 179;
+  }
+  .hh-anchor-btn {
+    --y: 193;
+  }
+  .hh-oars-btn {
+    --y: 124;
+  }
+  .hh-scrim {
+    background: linear-gradient(#00283b33, transparent 26%, transparent 52%, #00223691);
+  }
+  body.helm-touch-active #chart-prompt {
+    top: calc(env(safe-area-inset-top) + 65px);
+  }
+}
+@media (max-height: 370px) {
+  body.helm-touch-active #chart-prompt {
+    font-size: 12px;
+    min-height: 38px;
+    max-width: 54vw;
+  }
+  .hh-root {
+    --u: 0.82px;
+  }
+  .hh-aim-hit,
+  .hh-batt {
+    --y: 193;
+  }
+}
+
+@media (max-width: 360px) {
+  .hh-drawer-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hh-root * {
+    transition: none;
+  }
+}

@@ -1,30 +1,15 @@
-// Port of games/helm-lab/main.gd's offline audio rig to Web Audio.
-//
-// The three mono WAVs are looped / one-shot through AudioBufferSourceNodes. Only pitch and
-// volume are modulated at runtime, using Godot's exact speed / apparent-wind formulas:
-//
-//   ocean gain   = (0.10 + clamp(speed_knots, 0, 30) * 0.010) * AUDIO_MASTER
-//   ocean pitch  = clamp(0.82 + speed_knots / 42, 0.6, 1.7)
-//   wind gain    = (0.06 + clamp(apparent_knots, 0, 45) * 0.008) * AUDIO_MASTER
-//   wind pitch   = clamp(0.84 + apparent_knots / 48, 0.6, 1.9)
-//
-// Godot writes volume_db = linear_to_db(gain / WAV_PEAK); the equivalent Web Audio amplitude
-// is `max(gain, 1e-5) / WAV_PEAK`, which is what `gainToLinear` returns. The two continuous
-// beds stay on the same one-shot players' graph so a bow slam, an anchor splash and an oar
-// stroke can overlap without cutting each other off.
-//
-// Everything is lazy and guarded: no AudioContext is constructed until a real user gesture, and
-// importing this module in Bun / a headless test run never throws.
+import foleyUrl from '../assets/foley.mp3?url'
+import { cues } from './foley.ts'
+import { createMusic } from './music.ts'
+import type { WeatherSample } from './sim/weather.ts'
 
-import oceanLoopUrl from '../assets/ocean_loop.wav?url'
-import splashThudUrl from '../assets/splash_thud.wav?url'
-import windLoopUrl from '../assets/wind_loop.wav?url'
-
-const AUDIO_MASTER = 0.34
-const WAV_PEAK = 0.8
 const BOW_SLAM_SPLASH_IMPACT = 1.8
+type Cue = keyof typeof cues
+type Bed = 'wind' | 'rain' | 'ocean'
 
 export interface HelmAudioTelemetry {
+  weather?: WeatherSample
+  elapsed?: number
   /** Speed through the water, knots. */
   speedKnots: number
   /** Apparent wind speed, knots. */
@@ -40,16 +25,35 @@ export interface HelmAudioTelemetry {
 }
 
 export interface HelmAudio {
-  /** Feed one frame of telemetry. `dt` is clamped to 0.1 s like Godot's `_update_audio`. */
+  /** Feed one frame of telemetry. Beds smooth changes on the audio clock. */
   update(telemetry: HelmAudioTelemetry, dt?: number): void
   playBowSlam(intensity: number): void
   playAnchorSplash(): void
   playOarStroke(intensity: number): void
+  /** Layered broadside boom. `heavy` galleon guns are deeper and longer. */
+  playCannonShot(caliber: CannonCaliber): void
+  /** Bright filtered spray plus a low water thump; `intensity` 0..1. */
+  playCannonSplash(intensity?: number): void
+  /** Timber splinter crunch; `destroyed` adds a deeper impact and falling debris. */
+  playTargetHit(destroyed: boolean): void
+  /** Muted metallic/wood clunk for a gun without a loaded shot. */
+  playDryFire(): void
+  /** Wood and brass click for sail-stage detents, HOLD, side flip and MIRROR. */
+  playUiTick(pitchHz?: number): void
+  playTreasure(): void
+  celebrate(): void
+  readonly musicEnabled: boolean
+  readonly musicPlaying: boolean
+  toggleMusic(): void
+  /** Warm latch click when the aim/HOLD control engages (`true`) or releases (`false`). */
+  playAimTick(engaged: boolean): void
   setMuted(muted: boolean): void
   isMuted(): boolean
   readonly unlocked: boolean
   dispose(): void
 }
+
+export type CannonCaliber = 'light' | 'medium' | 'heavy'
 
 interface LoopVoice {
   source: AudioBufferSourceNode
@@ -64,15 +68,6 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max)
 }
 
-/** Godot's `_gain_to_db(gain)` expressed as a linear Web Audio gain. */
-function gainToLinear(gain: number): number {
-  return Math.max(gain, 0.00001) / WAV_PEAK
-}
-
-function approach(current: number, target: number, dt: number, tau: number): number {
-  return current + (target - current) * (1 - Math.exp(-dt / tau))
-}
-
 function createSink(): HelmAudio {
   let muted = false
   return {
@@ -80,6 +75,17 @@ function createSink(): HelmAudio {
     playBowSlam() {},
     playAnchorSplash() {},
     playOarStroke() {},
+    playCannonShot() {},
+    playCannonSplash() {},
+    playTargetHit() {},
+    playDryFire() {},
+    playUiTick() {},
+    playTreasure() {},
+    celebrate() {},
+    musicEnabled: false,
+    musicPlaying: false,
+    toggleMusic() {},
+    playAimTick() {},
     setMuted(next) {
       muted = next
     },
@@ -104,239 +110,271 @@ export function createHelmAudio(): HelmAudio {
   const AudioCtor = window.AudioContext ?? (window as AudioWindow).webkitAudioContext
   if (typeof AudioCtor === 'undefined') return createSink()
 
+  const music = createMusic()
   let ctx: AudioContext | null = null
   let master: GainNode | null = null
-  let ocean: LoopVoice | null = null
-  let wind: LoopVoice | null = null
-  let oceanBuffer: AudioBuffer | null = null
-  let windBuffer: AudioBuffer | null = null
-  let splashBuffer: AudioBuffer | null = null
-  let oceanLevel = 0
-  let windLevel = 0
+  let bank: AudioBuffer | null = null
   let muted = false
-  let initialized = false
-  let ready = false
+  let disposed = false
   let lastBowSlam = 0
+  let lastTime = -1
+  let lastStrike = -1
+  let thunderAt = Infinity
+  let lastWeather: WeatherSample | undefined
+  const beds = new Map<Bed, LoopVoice>()
+  const active = new Map<AudioBufferSourceNode, GainNode>()
+  const request = new AbortController()
 
-  const stopSource = (source: AudioBufferSourceNode): void => {
-    try {
-      source.stop()
-    } catch {
-      // Already stopped or never started.
-    }
+  function release(source: AudioBufferSourceNode) {
+    source.onended = null
+    source.disconnect()
+    active.get(source)?.disconnect()
+    active.delete(source)
   }
 
-  const decode = async (url: string): Promise<AudioBuffer | null> => {
-    if (ctx === null) return null
-    try {
-      const response = await fetch(url)
-      if (!response.ok) return null
-      const data = await response.arrayBuffer()
-      return await ctx.decodeAudioData(data)
-    } catch {
-      return null
-    }
+  // One decoded mono bank. The beds have matching 100 ms overlaps at both ends.
+  // Join halfway through each overlap, clear of codec padding and frame boundaries.
+  function startBed(c: AudioContext, out: GainNode, buffer: AudioBuffer, name: Bed) {
+    const [start, duration] = cues[name]
+    const source = c.createBufferSource()
+    source.buffer = buffer
+    source.loop = true
+    source.loopStart = start + 0.07 + 0.15
+    source.loopEnd = start + 0.07 + duration - 0.15
+    const gain = c.createGain()
+    gain.gain.value = 0
+    source.connect(gain).connect(out)
+    source.start(0, source.loopStart)
+    beds.set(name, { source, gain })
   }
 
-  const startLoop = (target: AudioContext, buffer: AudioBuffer): LoopVoice | null => {
-    try {
-      const source = target.createBufferSource()
-      source.buffer = buffer
-      source.loop = true
-      source.loopStart = 0
-      source.loopEnd = buffer.duration
-      const gain = target.createGain()
-      gain.gain.value = 0
-      source.connect(gain)
-      gain.connect(master ?? target.destination)
-      source.start(0)
-      return { source, gain }
-    } catch {
-      return null
-    }
+  async function load(c: AudioContext, out: GainNode) {
+    const response = await fetch(foleyUrl, { signal: request.signal })
+    if (!response.ok) throw new Error('Sound bank unavailable')
+    const decoded = await c.decodeAudioData(await response.arrayBuffer())
+    if (disposed) return
+    bank = decoded
+    startBed(c, out, decoded, 'wind')
+    startBed(c, out, decoded, 'rain')
+    startBed(c, out, decoded, 'ocean')
   }
 
-  const resumeContext = (): void => {
-    if (ctx === null) return
-    const state: string = ctx.state
-    if (state === 'suspended' || state === 'interrupted') {
+  // Leave headroom for overlapping impacts. The samples were encoded at 3.5x mix level.
+  function volume() {
+    return muted || document.hidden ? 0 : 1 / 3.5
+  }
+
+  function onGesture() {
+    if (disposed) return
+    music.sync()
+    if (!ctx) {
       try {
-        void ctx.resume().catch(() => {})
+        ctx = new AudioCtor()
+        master = ctx.createGain()
+        master.gain.value = volume()
+        master.connect(ctx.destination)
       } catch {
-        // A closed context has nothing to resume.
+        void ctx?.close().catch(() => {})
+        ctx = null
+        return
       }
     }
-  }
-
-  const init = (): void => {
-    if (initialized) return
-    initialized = true
-    try {
-      ctx = new AudioCtor()
-      master = ctx.createGain()
-      master.gain.value = muted ? 0 : 1
-      master.connect(ctx.destination)
-      // Called synchronously from the gesture handler, before any await, so Safari and the
-      // Chromium autoplay gate both see the resume inside the user activation.
-      resumeContext()
-    } catch {
-      ctx = null
-      master = null
-      initialized = false
-      return
+    if (ctx.state !== 'running') void ctx.resume().catch(() => {})
+    if (!bank && master && !loading) {
+      loading = true
+      void load(ctx, master).catch(() => {
+        loading = false
+      })
     }
+  }
+  let loading = false
 
-    const created = ctx
-    void (async () => {
-      const [oceanDecoded, windDecoded, splashDecoded] = await Promise.all([
-        decode(oceanLoopUrl),
-        decode(windLoopUrl),
-        decode(splashThudUrl),
-      ])
-      if (ctx !== created) return
-      oceanBuffer = oceanDecoded
-      windBuffer = windDecoded
-      splashBuffer = splashDecoded
-      if (oceanBuffer !== null) ocean = startLoop(created, oceanBuffer)
-      if (windBuffer !== null) wind = startLoop(created, windBuffer)
-      ready = true
-    })()
+  function onVisibility() {
+    if (ctx) master?.gain.setTargetAtTime(volume(), ctx.currentTime, 0.015)
+    if (ctx && !document.hidden) onGesture()
+    else music.sync()
   }
 
-  const onGesture = (): void => {
-    if (!initialized) init()
-    resumeContext()
-  }
-
-  const onVisibility = (): void => {
-    if (!document.hidden) resumeContext()
-  }
-
-  window.addEventListener('pointerdown', onGesture, { passive: true })
-  window.addEventListener('keydown', onGesture, { passive: true })
+  const gestures = ['pointerdown', 'pointerup', 'touchend', 'keydown', 'click']
+  for (const event of gestures)
+    window.addEventListener(event, onGesture, { capture: true, passive: true })
+  window.addEventListener('pageshow', onVisibility)
   document.addEventListener('visibilitychange', onVisibility)
 
-  const playOneShot = (buffer: AudioBuffer | null, rate: number, gain: number): void => {
-    if (ctx === null || master === null || !ready || muted || buffer === null) return
-    try {
-      const source = ctx.createBufferSource()
-      source.buffer = buffer
-      source.playbackRate.value = rate
-      const envelope = ctx.createGain()
-      envelope.gain.value = gain
-      source.connect(envelope)
-      envelope.connect(master)
-      source.onended = () => {
-        source.disconnect()
-        envelope.disconnect()
-      }
-      source.start()
-    } catch {
-      // A closed or interrupted context must never break the game loop.
-    }
+  function play(name: Cue, level = 1, rate = 1, delay = 0) {
+    if (!ctx || !master || !bank || muted || document.hidden || active.size >= 24) return
+    const [offset, length] = cues[name]
+    const source = ctx.createBufferSource()
+    const gain = ctx.createGain()
+    source.buffer = bank
+    source.playbackRate.value = rate
+    gain.gain.value = level
+    source.connect(gain).connect(master)
+    active.set(source, gain)
+    source.onended = () => release(source)
+    // Start just inside the silent guard band. Duration is in source seconds.
+    source.start(ctx.currentTime + delay, offset + 0.06, length + 0.08)
   }
 
-  const splash = (intensity: number): void => {
-    const amount = clamp(intensity, 0.1, 1)
-    playOneShot(
-      splashBuffer,
-      clamp(0.85 + amount * 0.35, 0.6, 1.6),
-      gainToLinear(amount * AUDIO_MASTER),
+  // Rotate takes independently, with small changes in pace between strokes.
+  const indices = new Map<string, number>()
+  function take(...names: [Cue, ...Cue[]]): Cue {
+    const i = ((indices.get(names[0]) ?? -1) + 1) % names.length
+    indices.set(names[0], i)
+    return names[i] ?? names[0]
+  }
+  function varied(base = 1) {
+    return base * (0.94 + Math.random() * 0.12)
+  }
+  let nextSlam = 0
+  function bowSlam(intensity: number) {
+    if (!ctx || ctx.currentTime < nextSlam) return
+    nextSlam = ctx.currentTime + 0.46
+    play(take('surf0', 'surf1'), clamp(intensity, 0.25, 1), varied())
+  }
+  function anchorSplash() {
+    play('anchor', 1, varied())
+  }
+  function oarStroke(intensity: number) {
+    play(
+      take('oar0', 'oar1', 'oar2'),
+      clamp(0.38 + intensity * 1.65, 0.38, 1.3),
+      varied(0.92 + intensity * 0.25),
     )
   }
 
-  const bowSlam = (intensity: number): void => {
-    splash(intensity)
-  }
-
-  const anchorSplash = (): void => {
-    splash(0.75)
-  }
-
-  const oarStroke = (intensity: number): void => {
-    const amount = clamp(intensity, 0.1, 1)
-    playOneShot(
-      splashBuffer,
-      clamp(0.76 + amount * 0.28, 0.6, 1.4),
-      gainToLinear(amount * AUDIO_MASTER),
-    )
+  function mix(name: Bed, level: number, rate: number) {
+    const bed = beds.get(name)
+    if (!bed || !ctx) return
+    bed.gain.gain.setTargetAtTime(level, ctx.currentTime, 0.25)
+    bed.source.playbackRate.setTargetAtTime(rate, ctx.currentTime, 0.48)
   }
 
   return {
-    update(telemetry, dt = 1 / 60) {
-      const step = clamp(dt, 0, 0.1)
-      const speed = clamp(telemetry.speedKnots, 0, 30)
-      const apparent = clamp(telemetry.apparentWindSpeedKnots, 0, 45)
-      const oceanTarget = (0.1 + speed * 0.01) * AUDIO_MASTER
-      const windTarget = (0.06 + apparent * 0.008) * AUDIO_MASTER
-      oceanLevel = approach(oceanLevel, oceanTarget, step, 0.15)
-      windLevel = approach(windLevel, windTarget, step, 0.12)
+    update(telemetry) {
+      if (!bank) return
+      const speed = clamp(telemetry.speedKnots / 18, 0, 1)
+      const wind = clamp(telemetry.apparentWindSpeedKnots / 36, 0, 1)
+      const weather = telemetry.weather
+      mix('ocean', 0.82 + speed * 1.13, 0.91 + speed * 0.21)
+      mix('wind', 0.37 + wind * 1.78, 0.86 + wind * 0.31)
+      mix('rain', weather?.rain ?? 0, 1)
 
-      // Transition-triggered one-shots mirror main.gd's `_poll_water_splash`.
       const impact = telemetry.bowSlamImpact ?? 0
       if (impact > BOW_SLAM_SPLASH_IMPACT && lastBowSlam <= BOW_SLAM_SPLASH_IMPACT) {
         bowSlam(clamp(impact / 4, 0.25, 1))
       }
       lastBowSlam = impact
-      if (telemetry.anchorSplash === true) anchorSplash()
-      if (telemetry.rowStrokePulse === true) {
-        oarStroke((telemetry.rowEffort ?? 0) >= 2 ? 0.4 : 0.24)
-      }
+      if (telemetry.anchorSplash) anchorSplash()
+      if (telemetry.rowStrokePulse) oarStroke((telemetry.rowEffort ?? 0) >= 2 ? 0.4 : 0.24)
 
-      if (ctx === null || !ready) return
-      const now = ctx.currentTime
-      if (ocean !== null) {
-        ocean.gain.gain.setTargetAtTime(gainToLinear(oceanLevel), now, 0.06)
-        ocean.source.playbackRate.setTargetAtTime(clamp(0.82 + speed / 42, 0.6, 1.7), now, 0.05)
+      const t = telemetry.elapsed ?? 0
+      if (t < lastTime || weather !== lastWeather) {
+        lastStrike = -1
+        thunderAt = Infinity
       }
-      if (wind !== null) {
-        wind.gain.gain.setTargetAtTime(gainToLinear(windLevel), now, 0.06)
-        wind.source.playbackRate.setTargetAtTime(clamp(0.84 + apparent / 48, 0.6, 1.9), now, 0.05)
+      lastTime = t
+      lastWeather = weather
+      if (weather && weather.lightningId >= 0 && lastStrike !== weather.lightningId) {
+        lastStrike = weather.lightningId
+        thunderAt = t + weather.thunderDelay
+      }
+      if (t >= thunderAt) {
+        thunderAt = Infinity
+        play(take('roll0', 'roll1'), 1, varied())
       }
     },
     playBowSlam: bowSlam,
     playAnchorSplash: anchorSplash,
     playOarStroke: oarStroke,
+    playCannonShot(caliber) {
+      play(
+        take('boom0', 'boom1', 'boom2'),
+        0.87,
+        varied(caliber === 'heavy' ? 0.81 : caliber === 'light' ? 1.18 : 1),
+      )
+    },
+    playCannonSplash(intensity = 1) {
+      play(take('plume0', 'plume1'), clamp(intensity, 0.25, 1), varied())
+    },
+    playTargetHit(destroyed) {
+      play(take('crack0', 'crack1'), 1, varied())
+      if (destroyed) {
+        play('boom2', 0.77, 0.72, 0.064)
+        play('crack1', 0.75, 0.66, 0.23)
+        play('surf1', 0.68, 0.83, 0.48)
+      }
+    },
+    playDryFire() {
+      play('clunk', 1, varied())
+    },
+    playUiTick(pitchHz = 1120) {
+      play(take('tick0', 'tick1', 'tick2'), 1, varied(clamp(pitchHz / 1120, 0.76, 1.32)))
+    },
+    playAimTick(engaged) {
+      play(engaged ? 'lock' : 'release', 1, varied())
+    },
+    playTreasure() {
+      // The lid comes open, followed by the coins settling against each other.
+      play('clunk', 0.86)
+      play('tick1', 1.1, 1.6, 0.16)
+      play('tick2', 0.95, 1.9, 0.23)
+      play('tick0', 0.85, 1.7, 0.31)
+    },
+    celebrate() {
+      // Answer the lighthouse with the opening phrase of Two Shores.
+      for (const [delay, hz] of [
+        [0, 392],
+        [0.44, 587.33],
+        [0.76, 493.88],
+        [1.01, 440],
+        [1.48, 392],
+        [1.5, 493.88],
+        [1.52, 587.33],
+        [1.54, 784],
+      ] as const)
+        play('bell', delay < 1.48 ? 0.76 : 0.43, hz / 392, delay)
+    },
+    get musicEnabled() {
+      return music.enabled
+    },
+    get musicPlaying() {
+      return music.playing
+    },
+    toggleMusic() {
+      music.toggle()
+    },
     setMuted(next) {
       muted = next
-      if (ctx !== null && master !== null) {
-        master.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.03)
-      }
+      music.setMuted(next)
+      if (ctx) master?.gain.setTargetAtTime(volume(), ctx.currentTime, 0.015)
     },
     isMuted: () => muted,
     get unlocked() {
-      return ready
+      return !!bank && ctx?.state === 'running'
     },
     dispose() {
-      window.removeEventListener('pointerdown', onGesture)
-      window.removeEventListener('keydown', onGesture)
+      disposed = true
+      request.abort()
+      for (const event of gestures) window.removeEventListener(event, onGesture, true)
+      window.removeEventListener('pageshow', onVisibility)
       document.removeEventListener('visibilitychange', onVisibility)
-      if (ocean !== null) {
-        stopSource(ocean.source)
-        ocean.source.disconnect()
-        ocean.gain.disconnect()
-        ocean = null
+      music.dispose()
+      for (const { source, gain } of beds.values()) {
+        source.stop()
+        source.disconnect()
+        gain.disconnect()
       }
-      if (wind !== null) {
-        stopSource(wind.source)
-        wind.source.disconnect()
-        wind.gain.disconnect()
-        wind = null
+      beds.clear()
+      for (const source of active.keys()) {
+        source.stop()
+        release(source)
       }
-      ready = false
-      oceanBuffer = null
-      windBuffer = null
-      splashBuffer = null
-      if (ctx !== null) {
-        const closing = ctx
-        ctx = null
-        master = null
-        try {
-          void closing.close().catch(() => {})
-        } catch {
-          // Already closed.
-        }
-      }
+      master?.disconnect()
+      void ctx?.close().catch(() => {})
+      ctx = null
+      master = null
+      bank = null
     },
   }
 }

@@ -24,6 +24,8 @@ export {
   SQUAT_MAX_FORCE_FRAC,
 } from './sim/buoyancy.ts'
 export * from './sim/currents.ts'
+export * from './sim/gunnery.ts'
+export * from './sim/helm-hold.ts'
 export { BOW_SLAM_COUNT_THRESHOLD, HelmSim, ROLL_RATE_BLEND } from './sim/helm-sim.ts'
 export {
   ANCHOR_CATENARY_REACH,

@@ -4,8 +4,9 @@
 
 A weighty, readable simcade sailing sandbox — the maritime counterpart to Apex Lab — ported to
 Three.js r187 (WebGPU + TSL) and Rapier3D. Dial in multi-point wave buoyancy, apparent wind, sail
-trim, keel leeway, anchor clubhaul turns, rowing, and broadside roll stability on the way to a
-future pirate game.
+trim, keel leeway, anchor clubhaul turns, rowing, and broadside roll stability. Explore twelve
+islands and follow Captain Mara’s letter to a chest of silver. [Voyages of the Twelve Isles](VOYAGES.md)
+collects the gameplay roadmap, design references, route surveys and puzzle solution.
 
 ## Core Loop
 
@@ -18,8 +19,41 @@ future pirate game.
    luffing ("in irons"), close-hauled tacking, broad-reach speed peaks, island wind shadows,
    sweeps under oars, and bow-tethered anchor turns.
 3. Swap live between **Corsair Sloop**, **Raider Brigantine**, and **Dread Galleon**
-   (`1`/`2`/`3`), cycle inspection and broadside cameras (`C`), toggle aero/hydro gizmos (`G`),
-   and tune ship/wind/sea parameters in the live Tweakpane panel.
+   (`1`/`2`/`3`), cycle cameras (`C`) or open **Combat** to try the seven island and harbor
+   targets. Toggle the physics guides (`G`) and tune sailing conditions in the live Tweakpane panel.
+4. Open the chart, pick a course and sail by the arrow. Collect the floating letter, draw the
+   two lines of the riddle and anchor at their crossing. Return the silver to either harbor
+   to bring the ferry back into service and earn a gold pennant for your fleet.
+
+## Chart and harbors
+
+Tap the **folded map** beside the menu or press **N**. While the chart is open, sailing and
+weather wait. North is up. The blue arrow is your bow, the green arrow shows where the wind
+blows and the dotted circle marks the sailing area. Check marks record islands visited.
+Select an island or tap open water, then choose **Set course**. At sea the gold arrow points
+relative to the bow. Steer until it points up. A course is a direct bearing. Choose your own
+way around rocks or mark a turning point in open water. To head into the wind, lower the
+sails and row. Reopen the chart to clear or change the course.
+
+For **The Sailmaker’s Silver**, tap **Treasure** or sail toward the nearest red gates.
+Within 18 m of the bottle you pick up a letter. A wax seal on the chart button marks
+unread mail. Captain Mara needs the villages’ silver to replace a torn ferry sail.
+Choose **Read the clue** and tap four landmarks in any order on the folded chart.
+**Show a hint** suggests one at a time. Sail to the red X and look for a fishing float.
+Within 26 m, tap **Anchor by the red float** to lower the sails and stop rowing.
+At 5 knots or less, choose **Haul up the chest** and pick a harbor.
+
+The anchor symbols mark the east channel at Turtle Isle and the west approach to Smugglers’
+Key. Look for a gold lantern beside the market or lighthouse pier. Within 32 m of the berth, tap the gold prompt to slow down,
+then **Dock** at 5 knots or less. Docking turns the ship toward open water, rests the rowers
+and supplies the letter if you missed it. Either harbor master can pay the sailmaker.
+The gold-sailed ferry resumes its crossing, and Mara gives you the **Two Shores pennant**.
+Choose **Sail the crossing** to plot a course for the other port, then **Cast off**. Watch the ferry on the water or track it on the chart.
+
+Changing hulls preserves the chart and returns the new ship to its starting position.
+A restart or reload clears the voyage. Your pennant and whether you fly it stay on this
+browser when local storage is available. Raise or lower it on the Treasure tab after
+delivery or at the beginning of a new voyage.
 
 ## Feel Targets
 
@@ -37,24 +71,61 @@ future pirate game.
   grounding paints `AGROUND`.
 - **Anchor overload:** past the seabed hold limit the anchor drags instead of clubhauling for free.
 
+## Touch controls
+
+The brass-pin HUD appears automatically on touch devices. Use `?touch=1` to try it with a mouse.
+The compass shows a bow-up boat and a turquoise arrow blowing inward. The parchment gives
+wind and boat speed in knots. The Speed label also shows warnings such as **Into Wind**.
+Choose **⋯ → Mirror** to swap hands. The setting stays in this browser.
+
+- Drag the wheel left or right to steer. **Hold** keeps a course or turn when you let go.
+  Tap **Held** to release it.
+- Hold **Sails**, slide onto **Stop**, **Low**, **Mid** or **Full**, then lift.
+  Return to the button before lifting to keep the previous setting. You can also tap
+  **Sails** and tap a setting. Holding **Stop** in the open fan backs the sails.
+- Tap **Row** to toggle steady rowing or hold it for a harder pull. **Anchor** stops rowing.
+  Starting to row raises the anchor. A red wax check marks active controls.
+- Tap the map for the chart. **⋯** opens the chart table for ships, camera, trim,
+  mirrors, audio, restarts, weather and light.
+
 ## Controls
 
-- `W` / `S` — Hoist / reef sails (`HOIST` / `REEF` on touch)
-- `A` / `D` or `←` / `→` — Helm port / starboard (analogue helm slider on touch)
+On a phone, tap **Combat** above the wheel to bring out the aiming controls and target count.
+Tap **Hide** in the same spot to put them away. The button follows the wheel when you mirror the HUD.
+The controls start open on desktop, with the toggle beside **Chart**. Your browser remembers the
+last choice when local storage is available.
+
+Hold **Fire** to aim. Drag left or right to move the guide in that direction on either
+side of the ship. Mirroring swaps the controls and keeps the drag directions the same.
+While aiming, **Cancel** takes the place of **Sails**. Move onto it until you see
+**Release to cancel**. Lift there to cancel or slide away to keep aiming. A quick tap
+or a release elsewhere fires. The red seal shows reload progress for the chosen side.
+On desktop, press **Esc** before releasing the mouse to cancel. Hiding combat during a drag also
+cancels it. While hidden, combat ignores taps, mouse clicks and combat shortcuts.
+
+- `N` / folded map — Open or close the nautical chart. `Esc` also closes it.
+- `Enter` / voyage prompt — Read a letter, drop or raise anchor, haul up the chest or dock
+- `W` / `S` — Hoist / reef sails (**Sails** on touch)
+- `A` / `D` or `←` / `→` — Helm port / starboard (wheel on touch)
 - `Q` / `E` — Manual yard trim port / starboard (switches auto-trim off)
 - `T` — Toggle auto-trim (`TRIM` chip on touch)
-- `B` — Back sails / heave-to while held (`BACK` on touch)
+- `B` — Back sails / heave-to while held (hold **Stop** in the open sail fan on touch)
 - `X` / `Shift` — Toggle `STEADY` sweeps / hold `HARD` sprint pull (`ROW` on touch)
 - `Space` — Drop / raise the bow anchor (`ANCHOR` latch on touch)
+- `LMB` / **Fire** — Hold and drag to aim, release to fire
+- `Esc` / release on **Cancel** — Cancel the current aim
+- `F` — Quick-fire active broadside at current elevation
+- `V` — Toggle firing side (**Left** or **Right** on touch)
+- `[` / `]` or Mouse Wheel — Adjust gun elevation (`2°–24°`)
 - `1` / `2` / `3` — Switch ship: `sloop` / `brigantine` / `galleon`
 - `C` — Cycle camera (`chase`, `helm`, `broadside`, `overview`)
 - Right-drag / touch-drag — Orbit free-look offset in `chase`
 - `G` — Toggle 3D buoyancy, wind, sail/keel, and broadside gun-line gizmos
-- `M` — Mute / unmute ocean, wind, and splash audio
+- `J` / **⋯ → Music** — Toggle the score independently
+- `M` — Mute or unmute all music and effects
 - `P` — Pause / resume (freezes the fixed step and wave clock)
-- `R` — Reset ship cleanly (dispose scope, fresh world)
+- `R` — Restart the voyage with fresh weather. An explicit `?seed=42` repeats the same voyage.
 - `F2` — Toggle debug orbit camera (dev builds)
-- `Esc` / `< Games` — Return to the gallery
 
 ## Camera & World
 
@@ -66,25 +137,79 @@ future pirate game.
 - Ocean: one shared Gerstner height function drives the GPU surface, CPU buoyancy samples, seabed
   shoaling tint, and surf rings, so a bar reads before the depth alarm does.
 - Islands: `sim/island_shape` bends each coast with harmonics shared by the seabed, collider, and
-  terrain mesh; authored props come from the shipped Forma `.glb` files.
-- Models: the three player hulls and all deck furniture, hulk, wreck, lighthouse, fort, jetty, and
-  course buoys are authored offline as `assets/forma/*.glb`.
+  terrain mesh. Stepped cliffs, clusters of shore rocks, split palm fronds and dune grass share
+  one vertex-coloured mesh per island. Beyond 155 m plus the island radius the renderer uses
+  simpler foliage and skips the smallest stones. Both levels share the coastline vertices.
+- The three ships, hulk, wreck, lighthouse, fort, jetty and buoys start with `assets/forma/*.glb`.
+  `src/assets/woodwork.ts` fits curved hull trim, bow rails, stern galleries, stairs and lanterns
+  before the loader merges materials. The original hull vertices still locate the rig and oars.
+  The lines supporting the yards turn with the sails around the mast centreline.
+- Each port uses one vertex-coloured mesh built in `src/world/harbor.ts`. Timber shacks,
+  stalls, rigging and flags are modelled directly in the game. The two settlements share
+  a material that lights windows at night and ripples the flags. The Smugglers’ Key lighthouse
+  sits at the inland end of the pier, with its door facing the landing. Its navy swallowtail
+  shows the lighthouse and its beams. Turtle Isle flies a gold sea turtle on green.
+- `src/assets/weather-maps.ts` bakes a tile shared by the sea, shoals and wake, plus a cylindrical
+  cloud bank. Each scene owns its GPU textures and reuses the same seeded source pixels.
+- The fleet shares ivory canvas and a compass rose. The sloop flies red stripes, the brigantine
+  teal and the galleon navy. The touch instruments use the same brass and navy palette.
 - Wind convention: the sim publishes a single horizontal `wind_to` unit vector (direction the wind
   blows toward); pennant, HUD rose, sail polar, and lee shadow all consume it.
 
+- The sky, sunlight, ocean reflections and fog follow one 11-minute day and night cycle.
+  Shadows lengthen at dusk. After dark, the lighthouse sweeps the water and bioluminescence
+  lights the wake beneath the stern windows. Look for Orion, the Big Dipper and Cassiopeia.
+- Animated gulls circle islands, schools of fish cross shallow reefs and dolphins occasionally
+  swim alongside a moving ship. Distant traders and wildlife are scenery without collision bodies.
+  Rock spray follows the lead wave, and rain rings appear on the water under a shower.
+- **Gunnery & targets:** pure deterministic ballistics (`sim/gunnery.ts`) with per-class 3-gun
+  broadside stations, independent port/starboard reloads, per-side gunport-awash gating, staggered
+  bow→stern ripple fire with Rapier recoil impulses, water-projected aiming band & impact ring
+  (`world/cannon-fx.ts`), and 7 thematic harbor/island targets (`world/target-meshes.ts`).
+
+## Weather and light
+
+On a phone, open **⋯ → Chart Table**. **Weather** can follow passing fronts or stay clear,
+cloudy, rainy, misty or stormy. **Light** can cycle or hold sunrise, daylight, golden hour or
+moonlight. The desktop development panel has the same choices under **Weather & light**.
+For reproducible conditions, try `?seed=1&weather=storm&hour=22`. Supported weather values
+are `auto`, `clear`, `cloudy`, `shower`, `mist` and `storm`. Omit `hour` to let time advance.
+
+The open-sea wind starts at 7.8 m/s (about 15 knots). The ship regains wind gradually when
+leaving an island's shelter. A darker patch of water travels ahead of a gust. Bands of rain
+cross the chart with the prevailing wind, so a captain can steer around a shower. The five
+forecast weights are 45% clear, 25% cloudy, 15% showers, 8% mist and 7% storms. The route,
+dry gaps and gradual transitions affect how much time the ship spends in each condition.
+Storms soften the high end of the wind range on open sea. The dedicated rough-sea scenario
+keeps its own wind and wave settings.
+
 ## Audio
 
-Three offline mono WAVs live in `assets/`: `ocean_loop.wav` (hull wake), `wind_loop.wav`
-(rigging), and `splash_thud.wav` (bow slam / anchor splash). Only pitch and volume are modulated
-at runtime.
+**Two Shores** is an original 96-second instrumental loop in 6/8. The reward chimes echo
+its opening phrase. The game streams `assets/two-shores.mp3` locally and tries to start it
+on load. If the browser blocks playback, tap **Tap for sound** or use a game control.
+The first gesture also unlocks Web Audio. Music pauses while the tab is hidden.
+The Music preference is saved in this browser when storage is available.
 
-## Non-Goals (Explicit Cuts for v1)
+The master of Two Shores plays 14 dB lower than its first release. The adjustment is in the
+file so the balance stays consistent when a phone controls the media volume.
 
-- No cannon firing, projectiles, hull damage/sinking, or enemy AI ships.
-- No multiplayer, crew NPCs, economy/trading, save system, or open-world streaming.
-- No 3D wind ribbons, masthead camera, or runtime audio synthesis.
-- No third-party or hand-edited 3D art: every model is a reproducible build product of the checked-in
-  Forma sources.
+After the first gesture, Web Audio decodes `assets/foley.mp3` once. Its 25 cues include
+wind, ocean and rain loops with different periods, separate water sounds for the bow,
+oars and anchor, wooden controls, impacts and the reward fanfare. A maximum of 24 one-shots
+can overlap. Thunder follows the simulated flash. Master mute covers music and effects.
+
+The checked-in MP3s are ready to play. To change the sound design, run
+`python tools/score.py` or `python tools/foley.py` from the game folder with NumPy, SciPy
+and FFmpeg installed. The latter also updates the timings in `src/foley.ts`.
+
+## Non-Goals (Explicit Cuts for v2)
+
+- No player hull damage/sinking or enemy AI ships firing back.
+- No multiplayer, crew NPCs, economy/trading, mid-voyage saves, or open-world streaming.
+- No 3D wind ribbons or masthead camera.
+- No third-party or hand-edited 3D models. Rebuild the artwork from the local Forma assets
+  and procedural geometry in the game source.
 
 ## QA Scenarios (`window.__GAME__.reset({ seed, scenario })`)
 

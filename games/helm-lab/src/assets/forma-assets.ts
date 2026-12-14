@@ -42,6 +42,7 @@ import shipGalleonUrl from '../../assets/forma/ship_galleon.glb?url'
 import shipSloopUrl from '../../assets/forma/ship_sloop.glb?url'
 import wreckUrl from '../../assets/forma/wreck.glb?url'
 import type { ShipPresetId } from '../sim/types.ts'
+import { dressFormaModel } from './woodwork.ts'
 
 export type FormaShipPreset = ShipPresetId
 
@@ -322,6 +323,7 @@ async function loadAssetParts(
   let parts: FormaPart[]
   try {
     parts = flattenGltfParts(gltf.scene)
+    dressFormaModel(assetKey, parts)
   } finally {
     scope.dispose()
   }

@@ -3,10 +3,18 @@
   "slug": "helm-lab",
   "title": "Helm Lab",
   "status": "playable",
-  "summary": "60 Hz cel-shaded sailing sandbox across a 12-island archipelago with three square-rigged ships, shared Gerstner swell, apparent wind, rowing, and anchor clubhauls.",
+  "summary": "Chart twelve islands, recover a chest of silver for a stranded ferry and dock at two harbors. Sail three distinct ships through changing winds and weather.",
   "template": "action-physics",
   "tags": ["webgpu", "sailing", "physics", "tsl", "mobile"],
   "controls": [
+    {
+      "keys": "N / Map icon",
+      "action": "Open the nautical chart, set a course or follow the clues in The Sailmaker’s Silver"
+    },
+    {
+      "keys": "Enter / Voyage prompt",
+      "action": "Read the letter, anchor, recover treasure or dock"
+    },
     { "keys": "W / S (or Hoist / Reef)", "action": "Raise / lower sails" },
     { "keys": "A / D (or Helm Slider)", "action": "Steer port / starboard" },
     { "keys": "Q / E", "action": "Trim yards port / starboard (manual trim)" },
@@ -14,12 +22,15 @@
     { "keys": "B (or Back)", "action": "Back sails / heave-to (hold)" },
     { "keys": "X / Shift (or Row)", "action": "Steady sweeps / hold for hard rowing" },
     { "keys": "Space / Anchor", "action": "Drop / raise bow anchor (clubhaul turn)" },
+    { "keys": "Combat / Hide", "action": "Show or hide combat controls and target count" },
+    { "keys": "LMB / Fire", "action": "Hold and drag to aim, release to fire" },
+    { "keys": "Esc / Drag to the red ×", "action": "Cancel aim without firing" },
     { "keys": "1 / 2 / 3", "action": "Switch ship: Sloop / Brigantine / Galleon" },
     { "keys": "C", "action": "Cycle camera (Chase / Helm / Broadside / Overview)" },
     { "keys": "G", "action": "Toggle 3D buoyancy, wind, sail & gun-line gizmos" },
     { "keys": "M", "action": "Mute / unmute ocean, wind and splash audio" },
     { "keys": "P", "action": "Pause / resume" },
-    { "keys": "R", "action": "Reset ship" },
+    { "keys": "R", "action": "Restart the voyage and clear discoveries" },
     { "keys": "F2", "action": "Toggle debug orbit camera (debug)" }
   ],
   "order": 15,

@@ -42,6 +42,75 @@ export type ShipPresetId = 'sloop' | 'brigantine' | 'galleon'
 
 export type ScenarioId = 'open-sea' | 'upwind-tack' | 'squall-waves' | 'cove-lee' | 'sandbar'
 
+/** Which battery is being worked: `-1` is the port side (-X), `+1` the starboard side (+X). */
+export type BroadsideSide = -1 | 1
+
+/** Thematic island target silhouettes the gun crews can range on. */
+export type TargetKind = 'barge' | 'hulk' | 'kegs' | 'watch-nest' | 'fort-battery'
+
+/** Authored, immutable description of one gunnery target (part of a `ScenarioSpec`). */
+export interface TargetSpec {
+  id: string
+  label: string
+  kind: TargetKind
+  pos: Vec3
+  /** Metres above the waterline for a floating target, above the ground for a beached one. */
+  baseY: number
+  yaw: number
+  radius: number
+  height: number
+  maxHp: number
+  floating: boolean
+}
+
+/** Live hit-point state for one target; `spec` is shared with the scenario, never copied. */
+export interface TargetState {
+  spec: TargetSpec
+  hp: number
+  destroyed: boolean
+  hitFlashTicks: number
+  destroyedTick: number
+}
+
+export type GunneryEventKind =
+  | 'muzzle'
+  | 'water-splash'
+  | 'terrain-hit'
+  | 'target-hit'
+  | 'target-destroyed'
+  | 'dry-fire'
+
+/** One frame-sized gunnery notification for the view / audio / HUD tiers. */
+export interface GunneryEvent {
+  kind: GunneryEventKind
+  pos: Vec3
+  dir: Vec3
+  side: BroadsideSide
+  gunIndex: number
+  targetId?: string
+  targetLabel?: string
+  remainingHp?: number
+  maxHp?: number
+  caliber: 'light' | 'medium' | 'heavy'
+}
+
+/** Horizon-stabilized firing solution for one broadside (no ship roll in the launch vector). */
+export interface AimPreview {
+  side: BroadsideSide
+  origin: Vec3
+  dir: Vec3
+  landingPos: Vec3
+  rangeM: number
+  flightTimeS: number
+  bandHalfWidthM: number
+  elevationDeg: number
+  traverseDeg: number
+  awash: boolean
+  lowClearance: boolean
+  lockedTargetId: string | null
+  arcPoints: readonly Vec3[]
+}
+
 /**
  * Flat, Tweakpane-friendly ship configuration. The 51 field names, order and snake_case spelling
  * match `tuning_data.gd` and `presets/*.tres` 1:1.
@@ -564,7 +633,7 @@ export class ScenarioSpec {
   initialHoist = 0
   /** Compass bearing in degrees that the true wind blows TOWARD (0 = -Z North, 90 = +X East). */
   windToDeg = 105
-  windSpeedMs = 10.5
+  windSpeedMs = 7.8
   seaState = 1
   /** Compass bearing the background current flows TOWARD (same convention as `windToDeg`). */
   currentToDeg = 90
@@ -575,6 +644,7 @@ export class ScenarioSpec {
   shoals: ShoalSpec[] = []
   buoys: BuoySpec[] = []
   hulk: HulkSpec = new HulkSpec()
+  targets: TargetSpec[] = []
 }
 
 /**
@@ -681,4 +751,15 @@ export class Telemetry {
   rowStrokePulse = false
   rowSailDragPenalty = 0
   rowForceWorld: Vec3 = vec3()
+  /** Distinct targets struck at least once this run. */
+  targetsHit = 0
+  /** Targets reduced to zero hit points this run. */
+  targetsDestroyed = 0
+  targetsTotal = 0
+  /** `0..1` reload progress for the port battery, `1` = ready to fire. */
+  portReload = 0
+  /** `0..1` reload progress for the starboard battery, `1` = ready to fire. */
+  starboardReload = 0
+  portAwash = false
+  starboardAwash = false
 }

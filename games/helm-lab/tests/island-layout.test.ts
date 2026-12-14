@@ -241,7 +241,7 @@ describe('helm-lab island layout', () => {
     }
   })
 
-  test('landmarks stand on dry land and the jetty reaches to sea', () => {
+  test('landmarks stand on dry land and both jetties reach out to sea', () => {
     const spec = createScenarioSpec('open-sea')
     const kinds = new Map<string, LandmarkSpec>()
     for (const landmark of spec.landmarks) {
@@ -257,22 +257,24 @@ describe('helm-lab island layout', () => {
     for (const kind of ['lighthouse', 'fort', 'jetty', 'wreck-beached']) {
       expect(kinds.has(kind), `the map dresses a ${kind}`).toBe(true)
     }
-    const jetty = kinds.get('jetty')
-    if (!jetty) throw new Error('missing jetty')
-    expect(jetty.solid, 'the jetty is solid').toBe(true)
-    const axis = rotateVec3ByQuat(
-      vec3(0, 0, jetty.size.z * 0.5),
-      quatFromAxisAngle(vec3(0, 1, 0), jetty.yaw),
-    )
-    const rootEnd = vec3(jetty.pos.x - axis.x, jetty.pos.y - axis.y, jetty.pos.z - axis.z)
-    const seaEnd = vec3(jetty.pos.x + axis.x, jetty.pos.y + axis.y, jetty.pos.z + axis.z)
-    expect(
-      depthAt(rootEnd.x, rootEnd.z, spec) < 0.5,
-      "the jetty's landward end meets the shore",
-    ).toBe(true)
-    expect(depthAt(seaEnd.x, seaEnd.z, spec) > 1, "the jetty's seaward end stands in water").toBe(
-      true,
-    )
+    const jetties = spec.landmarks.filter((l) => l.kind === 'jetty')
+    expect(jetties).toHaveLength(2)
+    for (const jetty of jetties) {
+      expect(jetty.solid, 'the jetty is solid').toBe(true)
+      const axis = rotateVec3ByQuat(
+        vec3(0, 0, jetty.size.z * 0.5),
+        quatFromAxisAngle(vec3(0, 1, 0), jetty.yaw),
+      )
+      const rootEnd = vec3(jetty.pos.x - axis.x, jetty.pos.y - axis.y, jetty.pos.z - axis.z)
+      const seaEnd = vec3(jetty.pos.x + axis.x, jetty.pos.y + axis.y, jetty.pos.z + axis.z)
+      expect(
+        depthAt(rootEnd.x, rootEnd.z, spec) < 0.5,
+        "the jetty's landward end meets the shore",
+      ).toBe(true)
+      expect(depthAt(seaEnd.x, seaEnd.z, spec) > 1, "the jetty's seaward end stands in water").toBe(
+        true,
+      )
+    }
   })
 
   test('the archipelago reaches past 600 m but stays inside the arena', () => {

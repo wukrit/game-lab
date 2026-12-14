@@ -35,14 +35,15 @@ import {
   WaveSample,
 } from './types.ts'
 import { buildParams, effectiveSeaState, wrapTime } from './waves.ts'
+import { Weather } from './weather.ts'
 
 /**
  * Pure deterministic sailing simulation.
  *
  * The physics tier owns the rigid hull and feeds its state in every tick; this class decides the
  * buoyancy, sail, keel and anchor impulses, and publishes telemetry for the view, HUD and
- * benchmarks. Gerstner waves, wind gusts and island lee shadows are all periodic functions of
- * the sim clock, so a fixed input sequence always replays identically.
+ * benchmarks. Waves use a short loop. Weather samples the full simulation clock and seed,
+ * so a fixed input sequence always replays identically.
  */
 
 export const SCENARIO_IDS = [
@@ -58,6 +59,7 @@ export const ROLL_RATE_BLEND = 12
 
 export class HelmSim {
   seed: number
+  readonly weather: Weather
   tick = 0
   elapsed = 0
   config: ShipConfig
@@ -74,6 +76,7 @@ export class HelmSim {
 
   constructor(seed: number, scenario: ScenarioSpec, config: ShipConfig) {
     this.seed = seed
+    this.weather = new Weather(seed, scenario)
     this.scenario = scenario
     this.config = createShipConfig()
     applyConfigDict(this.config, config)
@@ -108,16 +111,23 @@ export class HelmSim {
     this.hull.angVel.y = 0
     this.hull.angVel.z = 0
     this.hull.isSleeping = false
-    this.primeInitialWind()
+    this.refreshWind()
+    this.telemetry.pointOfSail = this.telemetry.sailHoist < 0.06 ? 'FURLED' : 'BEAM'
     this.refreshTideTelemetry()
   }
 
-  private primeInitialWind(): void {
+  refreshWind(): void {
     let baseWind = this.scenario.windSpeedMs
     if (this.config.wind_speed_override >= 0) baseWind = this.config.wind_speed_override
-    const windDir = windToDir(this.scenario.windToDeg)
+    const air = this.weather.sample(
+      this.hull.pos.x,
+      this.hull.pos.z,
+      this.elapsed,
+      this.weather.local,
+    )
+    const windDir = windToDir(air.windToDeg)
     const shadow = windShadowFactor(this.hull.pos, windDir, this.scenario.islands)
-    const trueSpeed = baseWind * shadow
+    const trueSpeed = baseWind * shadow * air.windScale
     const trueTo = vec3(windDir.x * trueSpeed, 0, windDir.z * trueSpeed)
     // Match applySails(): horizontal hull motion is scaled into the nautical frame before it is
     // subtracted from the true wind, so a spawned hull reports the same apparent wind.
@@ -148,7 +158,6 @@ export class HelmSim {
     this.telemetry.speedMs = lengthVec3(this.hull.vel)
     this.telemetry.speedKnots = this.telemetry.speedMs * MS_TO_KNOTS
     this.telemetry.headingDeg = fposmod(radToDeg(Math.atan2(forward.x, -forward.z)), 360)
-    this.telemetry.pointOfSail = this.telemetry.sailHoist < 0.06 ? 'FURLED' : 'BEAM'
   }
 
   /**
@@ -218,7 +227,23 @@ export class HelmSim {
       out,
       this.telemetry,
     )
-    applySails(this.hull, this.config, helmInput, this.scenario, wrappedT, dt, out, this.telemetry)
+    const air = this.weather.sample(
+      this.hull.pos.x,
+      this.hull.pos.z,
+      this.elapsed,
+      this.weather.local,
+    )
+    applySails(
+      this.hull,
+      this.config,
+      helmInput,
+      this.scenario,
+      this.elapsed,
+      dt,
+      out,
+      this.telemetry,
+      air,
+    )
     applyRowing(this.hull, this.config, helmInput, meanWaterVel, dt, out, this.telemetry)
 
     if (this.telemetry.bowSlamImpact > BOW_SLAM_COUNT_THRESHOLD) {

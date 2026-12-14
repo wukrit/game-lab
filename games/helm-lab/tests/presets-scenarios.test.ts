@@ -303,7 +303,7 @@ describe('helm-lab presets and scenarios', () => {
       'Outer Crag position',
     ).toBe(true)
     near(third.radius, 24, 0, 'Outer Crag radius')
-    expect(spec.landmarks.length, 'lighthouse, fort, jetty and beached wreck').toBe(4)
+    expect(spec.landmarks.length, 'lighthouse, fort, two jetties and beached wreck').toBe(5)
     expect(
       spec.hulk.pos.x === 52 && spec.hulk.pos.y === 0 && spec.hulk.pos.z === -82,
       'the target hulk drifts at its mark',
@@ -333,7 +333,7 @@ describe('helm-lab presets and scenarios', () => {
     near(openSea.initialSpeedMs, 0, 0, 'open-sea starts at rest')
     near(openSea.initialHoist, 0, 0, 'open-sea starts furled')
     near(openSea.windToDeg, 105, 0, 'open-sea trade wind bearing')
-    near(openSea.windSpeedMs, 10.5, 0, 'open-sea wind speed')
+    near(openSea.windSpeedMs, 7.8, 0, 'open-sea wind speed')
     near(openSea.seaState, 1, 0, 'open-sea sea state')
     near(openSea.arenaRadius, 800, 0, 'the arena is an 800 m radius')
 

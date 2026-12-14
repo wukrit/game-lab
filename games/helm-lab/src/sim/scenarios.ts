@@ -1,6 +1,6 @@
 import { assignShape, factor, maxFactor } from './island-shape.ts'
 import { degToRad, vec3 } from './math.ts'
-import type { Color, ScenarioId, Vec3 } from './types.ts'
+import type { Color, ScenarioId, TargetKind, Vec3 } from './types.ts'
 import {
   BuoySpec,
   color,
@@ -10,6 +10,7 @@ import {
   ScenarioSpec,
   ShoalSpec,
 } from './types.ts'
+import { surveyPassage } from './voyage.ts'
 
 /**
  * Pure proving-ground definitions: the ~1.5 km archipelago (sea stacks, crags, green isles and
@@ -62,7 +63,7 @@ function configureOpenSea(spec: ScenarioSpec): void {
   spec.initialSpeedMs = 0
   spec.initialHoist = 0
   spec.windToDeg = 105
-  spec.windSpeedMs = 10.5
+  spec.windSpeedMs = 7.8
   spec.seaState = 1
 }
 
@@ -156,13 +157,109 @@ function populateLandmarks(spec: ScenarioSpec): void {
   }
 
   addSetDressing(spec)
+  addTargets(spec)
+}
+
+/**
+ * Seven thematic island targets around the archipelago: two floating practice hulls, a derelict
+ * hulk, a powder-keg cluster, a watch nest, a fort battery and a salvage cache. `spec.hulk` is
+ * left untouched so the charted derelict keeps its authored mark.
+ */
+function addTargets(spec: ScenarioSpec): void {
+  addTarget(spec, 'practice-barge', 'Practice Barge', 'barge', -38, -6, 0, 0.35, 3.4, 3.2, 2, true)
+  addTarget(spec, 'target-hulk', 'Derelict Hulk', 'hulk', 52, -82, 0, 0.45, 5.5, 4, 4, false)
+  addTarget(spec, 'keg-cluster', 'Powder Kegs', 'kegs', -72, -128, 0, 0.1, 2.8, 2.4, 1, true)
+  addTarget(
+    spec,
+    'twin-stack-nest',
+    'Twin Stack Watch',
+    'watch-nest',
+    190,
+    -80,
+    0.6,
+    1.57,
+    3.4,
+    4.5,
+    2,
+    false,
+  )
+  addTarget(
+    spec,
+    'fort-battery',
+    'Fort Rock Battery',
+    'fort-battery',
+    356,
+    -500,
+    0.35,
+    1.57,
+    4,
+    3.8,
+    3,
+    false,
+  )
+  addTarget(
+    spec,
+    'smugglers-cache',
+    "Smugglers' Cache",
+    'barge',
+    385,
+    218,
+    0,
+    -0.6,
+    3.2,
+    3,
+    2,
+    true,
+  )
+  addTarget(
+    spec,
+    'gull-wreck-cache',
+    'Gull Cay Salvage',
+    'kegs',
+    604,
+    -182,
+    0.2,
+    1.2,
+    3.2,
+    2.8,
+    2,
+    false,
+  )
+}
+
+function addTarget(
+  spec: ScenarioSpec,
+  id: string,
+  label: string,
+  kind: TargetKind,
+  x: number,
+  z: number,
+  baseY: number,
+  yaw: number,
+  radius: number,
+  height: number,
+  maxHp: number,
+  floating: boolean,
+): void {
+  spec.targets.push({
+    id,
+    label,
+    kind,
+    pos: vec3(x, 0, z),
+    baseY,
+    yaw,
+    radius,
+    height,
+    maxHp,
+    floating,
+  })
 }
 
 /** Lighthouse, fort, harbour jetty with its channel markers, and a beached wreck. */
 function addSetDressing(spec: ScenarioSpec): void {
-  // Lighthouse on Smugglers' Key's north-west headland, facing the home waters.
+  // Lighthouse on Smugglers' Key's western bluff, with its door toward the pier.
   const key = islandById(spec, 'smugglers-key')
-  addLandmarkOn(spec, key, 'key-light', 'lighthouse', degToRad(-135), 0.62, 0)
+  addLandmarkOn(spec, key, 'key-light', 'lighthouse', degToRad(166), 0.72, Math.PI / 2)
   // Ruined fort crowning Fort Rock.
   const fort = islandById(spec, 'fort-rock')
   addLandmarkOn(spec, fort, 'rock-fort', 'fort', degToRad(150), 0.18, 0.35)
@@ -175,20 +272,25 @@ function addSetDressing(spec: ScenarioSpec): void {
   const turtle = islandById(spec, 'turtle-isle')
   const east = 0
   const shore = turtle.radius * factor(turtle, east)
-  const jettyLen = 30
-  const baseX = turtle.pos.x + shore * 0.82
-  const jetty = new LandmarkSpec()
-  jetty.id = 'turtle-jetty'
-  jetty.kind = 'jetty'
-  jetty.pos = vec3(baseX + jettyLen * 0.5, 0, turtle.pos.z)
-  // Long axis along local Z: a quarter turn puts it pointing East, out from the shore.
-  jetty.yaw = Math.PI * 0.5
-  jetty.size = vec3(4.2, 3.2, jettyLen)
-  jetty.solid = true
-  spec.landmarks.push(jetty)
-  const mouthX = baseX + jettyLen + 34
+  const mouthX = turtle.pos.x + shore * 0.82 + 64
   addBuoy(spec, 'harbour-red', vec3(mouthX, 0, turtle.pos.z - 16), 'channel-red')
   addBuoy(spec, 'harbour-green', vec3(mouthX, 0, turtle.pos.z + 16), 'channel-green')
+  // Each berth lies alongside its pier, clear of the piles even on the largest hull.
+  for (const port of surveyPassage(spec).ports) {
+    const sign = port.heading === 90 ? 1 : -1
+    const island = islandById(spec, port.id)
+    const baseX =
+      island.pos.x + sign * island.radius * factor(island, sign === 1 ? 0 : Math.PI) * 0.8
+    const endX = port.x + sign * 6
+    const jetty = new LandmarkSpec()
+    jetty.id = sign === 1 ? 'turtle-jetty' : 'key-jetty'
+    jetty.kind = 'jetty'
+    jetty.pos = vec3((baseX + endX) / 2, 0, port.z - sign * 8)
+    jetty.yaw = (sign * Math.PI) / 2
+    jetty.size = vec3(4.2, 3.2, Math.abs(endX - baseX))
+    jetty.solid = true
+    spec.landmarks.push(jetty)
+  }
 }
 
 function addLandmarkOn(

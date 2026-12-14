@@ -1,7 +1,7 @@
 // Port of games/helm-lab/shaders/wake.gdshader to Three.js r187 TSL.
 //
-// Helm Lab Kelvin wake ribbon, drawn as a cel print: two flat white arms, a pale blue shade
-// underneath and a dark navy ink stroke around each foam shape.
+// Helm Lab Kelvin wake ribbon, drawn as a cel print: two broken ribbons of white foam with a
+// turquoise wash underneath. Both use the same surface tile as the ocean.
 //
 // One quad per wake segment, laid flat on the sea and stretched across the 19.47 deg Kelvin
 // envelope by the wake system. There is no clock in here: the ship's total distance travelled
@@ -37,21 +37,27 @@ import {
   max,
   mix,
   positionView,
+  positionWorld,
   sin,
   smoothstep,
   step,
+  texture,
   uniform,
   uv,
+  vec2,
+  vec3,
   vec4,
 } from 'three/tsl'
 import {
   Color,
+  type DataTexture,
   DoubleSide,
   MeshBasicNodeMaterial,
   type Node,
-  type NodeBuilder,
   Vector3,
 } from 'three/webgpu'
+import type { Atmosphere } from './atmosphere.ts'
+import { createSurfaceFog } from './fog.ts'
 
 /** Godot `TAN_KELVIN`: tan(19.47 deg) = tan(arcsin(1/3)). */
 const TAN_KELVIN = 0.3536
@@ -60,17 +66,12 @@ const TAU_F = 6.2831853
 /** Godot `GRAVITY`: deep-water wave dispersion. */
 const GRAVITY = 9.81
 
-/** Scene fog colour from `view.gd` (`#94cbe0`), linear-sRGB. */
-const FOG_COLOR = '#94cbe0'
-/** Godot `FOG_DENSITY`; the fog factor is `1 - exp(-depth * density)`. */
-const FOG_DENSITY = 0.0012
-
 /** Godot `wake_color`: the flat white foam body (`#f5feff`). */
 const WAKE_COLOR = '#f5feff'
 /** Godot `wake_shade_color`: the pale blue under the core (`#98dcf0`). */
-const WAKE_SHADE_COLOR = '#98dcf0'
+const WAKE_SHADE_COLOR = '#58d7dc'
 /** Godot `wake_ink_color`: the dark navy stroke around every shape (`#061e34`). */
-const WAKE_INK_COLOR = '#061e34'
+const WAKE_INK_COLOR = '#16aabd'
 
 /** Default hull beam in metres, matching `u_hull_beam` in `wake.gdshader`. */
 const DEFAULT_BEAM = 3.6
@@ -122,16 +123,6 @@ export interface WakeMaterial {
   uniforms: WakeUniforms
 }
 
-/** `fog(#94cbe0, 1 - exp(-depth * 0.0012))`, depth measured along the view axis. */
-function linearFog(outputNode: Node, fogColor: Vec3Node): Node<'vec4'> {
-  const out = outputNode as Node<'vec4'>
-  const depth = positionView.z.negate().max(0)
-  const factor = float(1)
-    .sub(exp(depth.mul(-FOG_DENSITY)))
-    .clamp(0, 1)
-  return vec4(mix(out.rgb, fogColor, factor), out.a)
-}
-
 /**
  * Build the Kelvin wake material.
  *
@@ -140,21 +131,28 @@ function linearFog(outputNode: Node, fogColor: Vec3Node): Node<'vec4'> {
  * geometry carries `aWake = (ageFrac, arcAtEmission, speedAtEmission, halfWidth)` as an
  * `InstancedBufferAttribute`, and drive `uniforms.uArcNow` from the sim tick.
  */
-export function createWakeMaterial(opts: WakeMaterialOptions = {}): WakeMaterial {
+export function createWakeMaterial(
+  ripples: DataTexture,
+  air: Atmosphere,
+  opts: WakeMaterialOptions = {},
+): WakeMaterial {
   const uArcNow = uniform(0)
   const uBeam = uniform(DEFAULT_BEAM)
   const uShipLength = uniform(DEFAULT_SHIP_LENGTH)
   const uWakeColor = linearColor(opts.wakeColor ?? WAKE_COLOR)
   const uShadeColor = linearColor(opts.shadeColor ?? WAKE_SHADE_COLOR)
   const uInkColor = linearColor(opts.inkColor ?? WAKE_INK_COLOR)
-  const uFogColor = linearColor(FOG_COLOR)
 
   // The ribbon has no UVs of its own beyond the unit quad: uv().x runs across the wake and
   // uv().y along the segment (0 = bow end, 1 = aft). `aWake` is per-instance and constant across
   // the quad, so a direct attribute read is exact; TSL turns it into a varying for the fragment.
   const custom = attribute('aWake', 'vec4')
   const uvNode = uv()
-  const w = uvNode.x.sub(0.5).mul(2).mul(custom.w)
+  // World-space sampling lets overlapping segments share the same broken foam edges.
+  const foamUV = positionWorld.xz.mul(0.19)
+  const cells = texture(ripples, foamUV.add(custom.x.mul(vec2(0.07, 0.18))))
+  const spray = texture(ripples, foamUV.mul(2.8).sub(custom.x.mul(0.11)))
+  const w = uvNode.x.sub(0.5).mul(2).mul(custom.w).add(cells.a.sub(0.5).mul(1.32))
   const dBehind = max(uArcNow.sub(custom.y).add(uvNode.y.sub(0.5).mul(2)), 0)
   const dBow = dBehind.add(uShipLength.mul(0.5))
 
@@ -210,24 +208,28 @@ export function createWakeMaterial(opts: WakeMaterialOptions = {}): WakeMaterial
   const speedFade = clamp(custom.z.sub(0.8).div(2.5), 0, 1)
   const shapeFade = edgeX.mul(edgeY).mul(lifeFade).mul(speedFade)
 
-  // Flat two-tone foam: white arms over a pale blue core shadow, then the ink stroke on top.
+  // A thin, aerated edge remains where the opaque layer has already broken up.
   const body = clamp(armBody.mul(0.72).add(trans.mul(0.55)).add(core.mul(0.8)), 0, 1)
   const ink = clamp(armInk.mul(0.85).add(coreInk.mul(0.75)), 0, 1)
   const shadeMix = clamp(core.mul(0.7).add(trans.mul(0.5)), 0, 1).mul(0.55)
   const foam = mix(uWakeColor, uShadeColor, shadeMix)
-  const colorLin = mix(foam, uInkColor, clamp(ink.mul(1.7), 0, 1))
-  const alpha = clamp(body.add(ink.mul(0.72)).mul(shapeFade).mul(0.8), 0, 0.8)
+  const lace = cells.b.mul(0.45).add(spray.b.mul(0.35)).add(cells.a.mul(0.62)).add(spray.a.mul(0.4))
+  const froth = smoothstep(0.5, 0.94, lace.add(body.mul(0.14)).sub(custom.x.mul(0.32)))
+  const colorLin = mix(mix(foam, uInkColor, ink.mul(0.22)), uWakeColor, froth)
+  const alpha = clamp(
+    body.add(ink.mul(0.26)).mul(shapeFade).mul(froth.mul(1.07).add(0.06)),
+    0,
+    0.88,
+  )
 
   const material = new MeshBasicNodeMaterial({
     side: DoubleSide,
     transparent: true,
     depthWrite: false,
   })
-  material.colorNode = vec4(colorLin, alpha)
-  // Godot's exponential depth fog, same colour and density as the scene's `#94cbe0` haze. The
-  // built-in `FogExp2` factor is squared, so the override reproduces the Godot curve exactly.
-  material.setupFog = ((_builder: NodeBuilder, outputNode: Node): Node =>
-    linearFog(outputNode, uFogColor)) as typeof material.setupFog
+  const glow = mix(vec3(0.006, 0.28, 0.79), vec3(0.14, 1.42, 1.37), froth)
+  material.colorNode = vec4(mix(colorLin, glow, air.night), alpha)
+  material.setupFog = createSurfaceFog(air.fog)
 
   return {
     material,

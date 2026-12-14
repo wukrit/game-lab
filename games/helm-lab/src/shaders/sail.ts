@@ -38,7 +38,6 @@ import {
   mix,
   normalView,
   positionGeometry,
-  positionView,
   positionViewDirection,
   select,
   sin,
@@ -48,7 +47,6 @@ import {
   uniform,
   uv,
   vec3,
-  vec4,
 } from 'three/tsl'
 import {
   Color,
@@ -61,19 +59,15 @@ import {
   type NodeBuilder,
   Vector3,
 } from 'three/webgpu'
+import { createSurfaceFog } from './fog.ts'
 
 /** Full turn, the `sin(PI * u)` frequency of the belly and its analytic normal. */
 const PI = Math.PI
 
 /** Godot `GOLD_LIN`: warm brass pinstripe framing the accent band. Already linear. */
-const GOLD = vec3(0.58, 0.37, 0.08)
+const GOLD = vec3(0.98, 0.57, 0.115)
 /** Godot `INK_LIN`: marine dark ink for the hem and seam stitching. Already linear. */
 const INK = vec3(0.016, 0.018, 0.024)
-
-/** Scene fog colour from `view.gd` (`#94cbe0`), linear-sRGB. */
-const FOG_COLOR = '#94cbe0'
-/** Godot `FOG_DENSITY`; the fog factor is `1 - exp(-depth * density)`. */
-const FOG_DENSITY = 0.0012
 
 /** Harmonic 267 of TAU / 120 s: the luff ripple (`u_flutter_omega`). */
 const FLUTTER_OMEGA = (267 * (Math.PI * 2)) / 120
@@ -132,15 +126,9 @@ class SailLightingModel extends LightingModel {
     const n = flippedNormal()
 
     const ndl = clamp(dot(n, direction), 0, 1)
-    const cel = select(
-      ndl.greaterThan(0.72),
-      1,
-      select(ndl.greaterThan(0.34), 0.62, select(ndl.greaterThan(0.1), 0.28, 0)),
-    )
-    // Canvas is thin: light through the back of the sail keeps the lee face warm, using its own
-    // deliberate step rather than a smooth falloff.
     const through = clamp(dot(n.negate(), direction), 0, 1)
-    const lit = max(cel, select(through.greaterThan(0.35), 0.34, 0))
+    const cel = smoothstep(0.06, 0.94, ndl).mul(0.51).add(0.32)
+    const lit = cel.add(through.mul(0.32))
 
     // `DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * cel`, with the albedo folded in exactly as
     // Godot's pipeline multiplies ALBEDO. Godot's LIGHT_COLOR is pi-scaled for its `light()`;
@@ -163,6 +151,8 @@ class SailLightingModel extends LightingModel {
 }
 
 export interface SailMaterialOptions {
+  /** A roundel for the lower course. */
+  windRose?: boolean
   /** Canvas colour; the game default is `#e8dac0`. */
   sailColor?: string
   /** Accent stripe colour; the sloop default is `#c0392b`. */
@@ -255,7 +245,6 @@ export function createSailMaterial(opts: SailMaterialOptions = {}): SailMaterial
   const uBandAWidth = uniform(opts.bandAWidth ?? 0.24)
   const uBandBCenter = uniform(opts.bandBCenter ?? 0.91)
   const uBandBWidth = uniform(opts.bandBWidth ?? 0.1)
-  const uFogColor = linearColor(FOG_COLOR)
 
   // --- Vertex stage -----------------------------------------------------------------------
   // UV2 (Three's `uv1`) carries the local x scale and the true cloth-edge distance, so a
@@ -291,7 +280,31 @@ export function createSailMaterial(opts: SailMaterialOptions = {}): SailMaterial
     .mul(smoothstep(0, 0.1, float(1).sub(v)))
   const flutter = select(uLuffPin.greaterThan(0.5), flutterRaw.mul(pin), flutterRaw)
 
-  const positionNode = vec3(p.x, y, p.z.sub(belly).add(flutter))
+  // Square courses pull in at the leeches and lift along the loose foot. On the jib the
+  // mesh already defines all three corners, so only the interior can move.
+  const square = float(1).sub(uLuffPin)
+  // Bundle the cloth into five swags between ties at rest. Blend into the same sheet
+  // during hoist so a rolled sail never shows a compressed stack of horizontal stripes.
+  const furled = square.mul(float(1).sub(smoothstep(0.08, 0.29, uReef)))
+  const sag = sin(u.mul(5 * PI))
+    .abs()
+    .mul(furled)
+  const arch = sin(u.mul(PI)).mul(v).mul(v).mul(0.13).mul(square).mul(uReef)
+  const taper = float(1).sub(sin(v.mul(PI)).mul(square.sub(furled)).mul(0.083))
+  const fold = u
+    .mul(PI * 12)
+    .add(v.mul(1.38))
+    .add(sin(u.mul(PI * 5)).mul(0.48))
+  const gather = sin(fold)
+    .mul(pin)
+    .mul(mix(0.014, 0.045, uLuff))
+    .mul(uReef)
+  const roll = sin(v.mul(PI)).mul(furled.add(sag)).mul(0.065)
+  const positionNode = vec3(
+    p.x.mul(taper),
+    y.add(arch).sub(v.mul(sag).mul(0.046)),
+    p.z.sub(belly).add(flutter).add(gather).add(roll),
+  )
 
   // Analytic normal of the displaced sheet, nudged toward +Z (aft). Fit mode divides the
   // across-slope by the row's own x scale, so the narrowing head of a jib does not get the same
@@ -324,9 +337,9 @@ export function createSailMaterial(opts: SailMaterialOptions = {}): SailMaterial
   ).div(3)
 
   // Four deliberate steps: umber shade, golden canvas, lit parchment, sun-caught top.
-  const shade = base.mul(vec3(0.54, 0.4, 0.28))
-  const mid = base.mul(vec3(0.8, 0.66, 0.44))
-  const lit = base.mul(vec3(1.02, 0.94, 0.72))
+  const shade = base.mul(vec3(0.63, 0.56, 0.51))
+  const mid = base.mul(vec3(0.85, 0.76, 0.63))
+  const lit = base.mul(vec3(1.04, 0.99, 0.89))
   const hot = mix(lit, vec3(1, 0.92, 0.7), 0.35)
   let cloth: Vec3Node = shade
   cloth = mix(cloth, mid, step(0.3, band))
@@ -358,6 +371,39 @@ export function createSailMaterial(opts: SailMaterialOptions = {}): SailMaterial
   ).mul(select(uBandBWidth.greaterThan(0), 1, 0))
   cloth = mix(cloth, GOLD, max(pin1, pin2).mul(0.9))
 
+  // Eight-point compass rose. Everything lives in cloth UVs, including the thread border,
+  // so reefing, luffing and switching tack carry the device along without another draw.
+  if (opts.windRose) {
+    const dx = u.sub(0.5).mul(1.52)
+    const dy = v.sub(0.505)
+    const radius = dx.mul(dx).add(dy.mul(dy)).sqrt()
+    const aa = clamp(fwidth(radius), 0.002, 0.032)
+    const disk = inkBand(radius, 0.193, aa)
+    const rim = inkBand(radius.sub(0.17), 0.011, aa)
+    const point = max(abs(dx), abs(dy)).add(min(abs(dx), abs(dy)).mul(3.3))
+    const diagonal = max(abs(dx.add(dy)), abs(dx.sub(dy))).add(
+      min(abs(dx.add(dy)), abs(dx.sub(dy))).mul(3.8),
+    )
+    const star = max(inkBand(point, 0.243, aa.mul(1.5)), inkBand(diagonal, 0.212, aa.mul(1.5)))
+    const seal = mix(
+      mix(stripeToned.mul(0.46), GOLD, rim),
+      mix(GOLD, hot, step(0, dx.mul(dy))),
+      star,
+    )
+    const open = square.mul(smoothstep(0.14, 0.46, uReef))
+    cloth = mix(cloth, seal, max(disk, star).mul(open))
+    cloth = mix(cloth, INK, inkBand(radius, 0.037, aa).mul(open))
+  }
+  // Broad gathering beneath the spar, fine ridges and cool shaded folds.
+  const foldLight = sin(fold)
+    .mul(0.056)
+    .add(cos(fold.mul(2)).mul(0.028))
+    .mul(float(1).sub(smoothstep(1, 3, fwidth(fold))))
+  const shadeEdge = float(1)
+    .sub(smoothstep(0, 0.15, v))
+    .mul(0.2)
+  cloth = cloth.mul(float(1).add(foldLight).sub(shadeEdge))
+
   // In-surface seams: five horizontal cloth bands and four vertical joins. Ink is kept
   // sub-pixel-safe by fwidth so a distant sail reads as a clean panel grid, not noise.
   const aaX = clamp(fwidth(u), 0.0006, 0.0025)
@@ -381,6 +427,10 @@ export function createSailMaterial(opts: SailMaterialOptions = {}): SailMaterial
   const hemPin = inkBand(hemDist.sub(0.022), 0.0035, aaHem).mul(float(1).sub(hem))
   cloth = mix(cloth, GOLD, hemPin.mul(0.8))
 
+  const cord = inkBand(fract(u.mul(5).add(0.5)).sub(0.5), 0.032, aaX.mul(5))
+  const bundle = mix(shade, lit, sin(v.mul(PI)).mul(0.86))
+  cloth = mix(cloth, mix(bundle, INK, cord.mul(0.8)), furled)
+
   // Sun-warmed canvas: keep enough headroom so pirate stripes and pinstripes read richly.
   const albedo = cloth.mul(mix(0.88, 1.02, clamp(uEfficiency, 0, 1)))
 
@@ -396,13 +446,7 @@ export function createSailMaterial(opts: SailMaterialOptions = {}): SailMaterial
   material.emissiveNode = emissive
   const model = new SailLightingModel()
   material.setupLightingModel = (() => model) as unknown as typeof material.setupLightingModel
-  // Godot's exponential depth fog, same colour and density as the scene's `#94cbe0` haze.
-  material.setupFog = ((_builder: NodeBuilder, outputNode: Node): Node => {
-    const out = outputNode as Node<'vec4'>
-    const depth = (positionView as Vec3Node).z.negate().max(0)
-    const factor = float(1).sub(depth.mul(-FOG_DENSITY).exp()).clamp(0, 1)
-    return vec4(mix(out.rgb, uFogColor, factor), out.a)
-  }) as typeof material.setupFog
+  material.setupFog = createSurfaceFog()
 
   return {
     material,

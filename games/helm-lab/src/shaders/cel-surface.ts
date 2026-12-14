@@ -33,6 +33,8 @@
 
 import {
   abs,
+  attribute,
+  cameraPosition,
   clamp,
   diffuseColor,
   dot,
@@ -47,9 +49,11 @@ import {
   mix,
   normalLocal,
   normalView,
+  normalWorld,
   output,
   positionLocal,
   positionViewDirection,
+  positionWorld,
   pow,
   select,
   sin,
@@ -76,6 +80,7 @@ import {
   type UniformNode,
   Vector3,
 } from 'three/webgpu'
+import type { Atmosphere } from './atmosphere.ts'
 import { applyLinearDepthFog, createFogUniforms, FOG_DENSITY } from './fog.ts'
 
 /** Godot `u_band_lo` / `u_band_mid` / `u_band_hi`: the four-band ramp thresholds. */
@@ -124,7 +129,11 @@ export class CelLightingModel extends LightingModel {
     const ndl = normalView.dot(toLight)
 
     const band = step(BAND_LO, ndl).add(step(BAND_MID, ndl)).add(step(BAND_HI, ndl))
-    const level = min(this.uBandFloor.add(band.mul(this.uBandStep)), 1)
+    const level = mix(
+      min(this.uBandFloor.add(band.mul(this.uBandStep)), 1),
+      smoothstep(-0.36, 0.94, ndl),
+      0.28,
+    )
 
     const directDiffuse = reflectedLight.directDiffuse as Node<'vec3'>
     directDiffuse.addAssign(sun.mul(level).mul(this.uLightScale).mul(diffuseColor.rgb))
@@ -387,7 +396,19 @@ function buildPlankGraph(
 
   // Tone before the seams, seams before the paint. A slight per-channel skew makes a positive
   // tone warm and a negative one cool, like hand-mixed plank stock rather than value noise.
-  const toneAmount = tone.mul(u.plankStrength)
+  // Long cathedral grain with a slowly changing cross-section. Attenuate it when
+  // the projected wood fibres are smaller than a pixel.
+  const across = mode === 2 ? localPosition.x : localPosition.y
+  const run = mode === 2 ? localPosition.z : along
+  const grain = across
+    .mul(106)
+    .add(sin(run.mul(3.7).add(across.mul(17))).mul(1.7))
+    .add(sin(run.mul(7.6).sub(across.mul(4))).mul(0.56))
+  const fibres = sin(grain)
+    .mul(0.055)
+    .add(sin(grain.mul(2.3)).mul(0.022))
+    .mul(float(1).sub(smoothstep(1.2, 3.6, fwidth(grain))))
+  const toneAmount = tone.add(fibres).mul(u.plankStrength)
   const tint = vec3(
     float(1).add(toneAmount),
     float(1).add(toneAmount.mul(0.85)),
@@ -441,6 +462,9 @@ function applyBootTop(
 // --- Material factory ----------------------------------------------------------------------
 
 export interface CelMaterialOptions extends CelLightingOptions {
+  air?: Atmosphere
+  litWindows?: boolean
+  masonry?: boolean
   /** Base albedo; sRGB hex / CSS string / `Color`. Linearised through `new Color()`. */
   albedo?: number | string | Color
   /** Boot-top marine-ink colour (sRGB hex / CSS string / `Color`). */
@@ -501,7 +525,8 @@ export interface CelMaterialHandle {
 export function createCelMaterial(options: CelMaterialOptions = {}): CelMaterialHandle {
   const mode = options.plankMode ?? 0
   const lighting = new CelLightingModel(options)
-  const fog = createFogUniforms(options.fogDensity ?? FOG_DENSITY)
+  const air = options.air
+  const fog = air?.fog ?? createFogUniforms(options.fogDensity ?? FOG_DENSITY)
 
   const material = new CelSurfaceMaterial(lighting, fog, {
     side: options.side ?? FrontSide,
@@ -539,6 +564,48 @@ export function createCelMaterial(options: CelMaterialOptions = {}): CelMaterial
     material.normalNode = graph.normalNode
   }
 
+  if (options.masonry) {
+    // Stagger the cut stones on each course, and keep the joints off the horizontal caps.
+    const n = varying(normalLocal, 'vStoneNormal')
+    const row = localPosition.y.mul(1.8)
+    const col = select(abs(n.z).greaterThan(abs(n.x)), localPosition.x, localPosition.z)
+      .mul(0.93)
+      .add(floor(row).mul(0.5))
+    const joints = max(seam(row, float(0.018)), seam(col, float(0.016)))
+    const tone = hash21(vec2(floor(row), floor(col)))
+      .sub(0.5)
+      .mul(0.19)
+    colorNode = colorNode.mul(
+      float(1)
+        .add(tone)
+        .sub(joints.mul(0.37).mul(float(1).sub(abs(n.y)))),
+    )
+  }
+
+  if (air) {
+    if (options.vertexColors) {
+      const sway = sin(
+        positionLocal.x.mul(0.48).add(positionLocal.z.mul(0.31)).add(air.clock.mul(2.68)),
+      ).mul(0.21)
+      const bend = attribute('palmFlex', 'float').mul(sway.add(0.24).add(air.rain.mul(0.69)))
+      material.positionNode = positionLocal.add(air.wind.mul(bend))
+    }
+    const cloud = air.at(positionWorld.xz).r
+    colorNode = colorNode.mul(mix(vec3(1), vec3(0.63, 0.77, 0.87), cloud))
+    if (mode !== 0) {
+      // A sky sheen appears on wet planks at grazing angles, then dries.
+      const eye = cameraPosition.sub(positionWorld).normalize()
+      const edge = dot(normalWorld, eye).abs().oneMinus().pow(3)
+      const wet = air.wet.mul(smoothstep(0.34, 0.94, normalWorld.y))
+      material.emissiveNode = air.fog.color.mul(wet.mul(edge.mul(0.54).add(0.055)))
+      colorNode = colorNode.mul(wet.mul(-0.29).add(1))
+    }
+    if (options.litWindows) {
+      material.emissiveNode = vec3(1, 0.413, 0.059).mul(
+        air.night.add(air.rain.mul(0.37)).add(air.sunset.mul(0.36)),
+      )
+    }
+  }
   material.colorNode = applyBootTop(
     colorNode,
     seamCoverage,

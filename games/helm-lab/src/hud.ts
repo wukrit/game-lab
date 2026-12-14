@@ -17,10 +17,27 @@
 import { clamp, degToRad, radToDeg, TAU } from './sim/math.ts'
 import type { ScenarioId, ShipConfig, Telemetry } from './sim/types.ts'
 
+export interface HudGunneryState {
+  /** +1 starboard, -1 port. */
+  side: -1 | 1
+  /** 0..1 reload progress for the gun pill. */
+  reloadProgress: number
+  /** Gunports flooded: the pill reads AWASH in red. */
+  awash: boolean
+  aiming: boolean
+  /** Solved range, metres. */
+  rangeM: number
+  targetLocked: boolean
+  targetsDestroyed: number
+  targetsTotal: number
+}
+
 export interface HelmHud {
   showBanner(text: string): void
   setBackend(backend: string): void
   hideSplash(): void
+  /** Dirty-checked gunnery row; unchanged frames perform zero DOM writes. */
+  setGunnery(state: HudGunneryState): void
   update(
     telemetry: Telemetry,
     config: ShipConfig,
@@ -35,6 +52,34 @@ export interface HelmHud {
 
 const BANNER_SECONDS = 1.6
 const SPLASH_FADE_MS = 480
+const TELEMETRY_PUBLISH_SECONDS = 0.1
+
+/**
+ * One-way, throttled telemetry channel for the touch cockpit (10 Hz, zero per-frame DOM cost).
+ */
+export const HELM_TELEMETRY_EVENT = 'helm-lab:telemetry'
+
+export interface HelmTelemetryFrame {
+  speedKnots: number
+  windRelDeg: number
+  windSpeedKnots: number
+  heelDeg: number
+  driftDeg: number
+  sailHoist: number
+  sailStage: string
+  pointOfSail: string
+  rudderAngleRad: number
+  ukc: number
+  aground: boolean
+  anchored: boolean
+  backed: boolean
+  irons: boolean
+  rowStamina: number
+  autoTrim: boolean
+  presetName: string
+  cameraPreset: string
+  paused: boolean
+}
 const HUD_POINT_UNKNOWN = -1
 const HUD_SAIL_PLAIN = 0
 const HUD_SAIL_DRAG = 1
@@ -43,10 +88,10 @@ const HUD_SAIL_REEFED = 3
 const HUD_SAIL_FULL = 4
 
 const COLOR_TEXT = '#eef6ff'
-const COLOR_META = '#9cb8cc'
-const COLOR_PRESET = '#c9b06a'
-const COLOR_SAIL = '#9cb8cc'
-const COLOR_WIND = '#7fb8d6'
+const COLOR_META = '#c4d8df'
+const COLOR_PRESET = '#ffda8d'
+const COLOR_SAIL = '#c4d8df'
+const COLOR_WIND = '#8be3f4'
 const COLOR_BACKEND = '#8fdcff'
 
 interface PointStyle {
@@ -93,7 +138,7 @@ const STAMINA_COLORS = [
   'rgba(240, 82, 82, 0.9)',
 ] as const
 
-const RING_IDLE = 'rgba(140, 217, 255, 0.34)'
+const RING_IDLE = '#ebbd78'
 const RING_ROW = 'rgba(74, 222, 128, 0.65)'
 const RING_PULL = 'rgba(255, 138, 77, 0.78)'
 const RING_WINDED = 'rgba(240, 82, 82, 0.72)'
@@ -195,6 +240,7 @@ function sailCode(telemetry: Telemetry): number {
 }
 
 function sailLabel(hoistPct: number, code: number): string {
+  if (hoistPct < 6) return 'Sails down'
   switch (code) {
     case HUD_SAIL_DRAG:
       return `Sail ${hoistPct}% DRAG`
@@ -221,6 +267,8 @@ export function createHelmHud(): HelmHud {
   const staminaBar = elementById('stamina-bar')
   const staminaFill = elementById('stamina-fill')
   const metaRow = elementById('meta-row')
+  const targetsPill = elementById('targets-pill')
+  const gunPill = elementById('gun-pill')
   const presetName = elementById('preset-name')
   const sailText = elementById('sail-text')
   const windText = elementById('wind-text')
@@ -389,14 +437,15 @@ export function createHelmHud(): HelmHud {
     ctx.lineWidth = roseEffort > 0 ? 1.3 : 1.2
     ctx.stroke()
 
-    ctx.strokeStyle = 'rgba(140, 217, 255, 0.28)'
+    ctx.strokeStyle = 'rgba(255, 236, 191, 0.63)'
     ctx.lineWidth = 1
     ctx.beginPath()
-    for (let index = 0; index < 8; index++) {
-      const angle = degToRad(45 * index)
+    for (let index = 0; index < 24; index++) {
+      const angle = degToRad(15 * index)
+      const inner = radius - (index % 3 === 0 ? 5 : 2.5)
       const sx = Math.sin(angle)
       const sy = -Math.cos(angle)
-      ctx.moveTo(cx + sx * (radius - 3.5), cy + sy * (radius - 3.5))
+      ctx.moveTo(cx + sx * inner, cy + sy * inner)
       ctx.lineTo(cx + sx * (radius - 0.5), cy + sy * (radius - 0.5))
     }
     ctx.stroke()
@@ -563,6 +612,40 @@ export function createHelmHud(): HelmHud {
   let lastChipStyle = ''
   let lastChipText = ''
 
+  // Gunnery row: one composed key guards both pills, so a steady frame writes nothing.
+  let lastGunKey = ''
+  let lastTargetsKey = ''
+  const paintGunneryHud = (state: HudGunneryState): void => {
+    const side: -1 | 1 = state.side < 0 ? -1 : 1
+    const pct = Math.round(clamp(state.reloadProgress, 0, 1) * 100)
+    const ready = !state.awash && pct >= 100
+    const rangeRounded = state.aiming ? Math.max(0, Math.round(state.rangeM)) : -1
+    const key = `${side}|${pct}|${state.awash ? 1 : 0}|${state.targetLocked ? 1 : 0}|${rangeRounded}`
+    if (key !== lastGunKey) {
+      lastGunKey = key
+      const sideLabel = side < 0 ? 'PORT' : 'STBD'
+      const arrow = side < 0 ? '◀ ' : ''
+      const tail = side > 0 ? ' ▶' : ''
+      gunPill.textContent = state.awash
+        ? `${sideLabel} AWASH`
+        : rangeRounded >= 0
+          ? `${arrow}${sideLabel}${tail} · ${rangeRounded}m`
+          : ready
+            ? `${arrow}${sideLabel}${tail} · READY`
+            : `${arrow}${sideLabel}${tail} · ${pct}%`
+      const mode = state.awash ? 'awash' : ready ? 'ready' : 'reloading'
+      gunPill.className = `hud-pill ${mode}${state.targetLocked ? ' locked' : ''}`
+    }
+
+    const destroyed = Math.max(0, Math.round(state.targetsDestroyed))
+    const total = Math.max(0, Math.round(state.targetsTotal))
+    const targetsKey = `${destroyed}/${total}`
+    if (targetsKey !== lastTargetsKey) {
+      lastTargetsKey = targetsKey
+      targetsPill.textContent = `TARGETS ${destroyed}/${total}`
+    }
+  }
+
   let debugFrame = 0
   let lastDebugTick = Number.NEGATIVE_INFINITY
   let lastDebugScenario = ''
@@ -594,13 +677,49 @@ export function createHelmHud(): HelmHud {
     lastDebugCamera = cameraPreset
     lastDebugPaused = paused
     const millis = (Math.max(dt, 0) * 1000).toFixed(1)
-    const next =
-      `SCN ${scenarioId} | CAM ${cameraPreset} | TICK ${Math.round(tick)} | ` +
-      `${millis}ms | ${paused ? 'PAUSED' : 'LIVE'}`
+    const next = `${scenarioId} · ${cameraPreset} · tick ${Math.round(tick)} · ${millis}ms · ${paused ? 'PAUSED' : 'LIVE'}`
     if (next !== lastDebugText) {
       lastDebugText = next
       debugLine.textContent = next
     }
+  }
+
+  let telemetryClock = TELEMETRY_PUBLISH_SECONDS
+  const publishTelemetry = (
+    telemetry: Telemetry,
+    config: ShipConfig,
+    cameraPreset: string,
+    paused: boolean,
+    dt: number,
+  ): void => {
+    telemetryClock += Math.max(dt, 0)
+    if (telemetryClock < TELEMETRY_PUBLISH_SECONDS) return
+    telemetryClock = 0
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
+    const frame: HelmTelemetryFrame = {
+      speedKnots: telemetry.speedKnots,
+      windRelDeg: telemetry.apparentWindRelDeg,
+      windSpeedKnots: telemetry.trueWindSpeedKnots,
+      heelDeg: telemetry.heelDeg,
+      driftDeg: Math.abs(telemetry.leewayDeg),
+      sailHoist: telemetry.sailHoist,
+      sailStage: telemetry.reefStage,
+      pointOfSail: telemetry.pointOfSail,
+      rudderAngleRad: telemetry.rudderAngleRad,
+      ukc: telemetry.ukc,
+      aground: telemetry.aground,
+      anchored: telemetry.anchorDown,
+      backed: telemetry.sailBacked,
+      irons: telemetry.pointOfSail === 'IRONS',
+      rowStamina: telemetry.rowStamina,
+      autoTrim: telemetry.autoTrim,
+      presetName: config.preset,
+      cameraPreset,
+      paused,
+    }
+    window.dispatchEvent(
+      new CustomEvent<HelmTelemetryFrame>(HELM_TELEMETRY_EVENT, { detail: frame }),
+    )
   }
 
   return {
@@ -622,6 +741,10 @@ export function createHelmHud(): HelmHud {
       lastBackend = label
       backendPill.textContent = label
       backendPill.style.color = COLOR_BACKEND
+    },
+
+    setGunnery(state: HudGunneryState) {
+      paintGunneryHud(state)
     },
 
     hideSplash() {
@@ -723,14 +846,15 @@ export function createHelmHud(): HelmHud {
           const ukcText = `UKC ${Math.max(telemetry.ukc, 0).toFixed(1)}m`
           tailText = stwText.length === 0 ? ukcText : `${ukcText} | ${stwText}`
         } else {
-          const driftText = `Drift ${driftInt}deg`
+          const driftText = `Drift ${driftInt}°`
           tailText = stwText.length === 0 ? driftText : `${driftText} | ${stwText}`
         }
-        metaRow.textContent = `Heel ${heelInt}deg | Roll ${rollText} | ${tailText}`
+        metaRow.textContent = `Heel ${heelInt}°  ·  Roll ${rollText}°/s  ·  ${tailText}`
         metaRow.style.color = COLOR_META
       }
 
       updateDebugLine(scenarioId, cameraPreset, paused, tick, dt, forceDebug)
+      publishTelemetry(telemetry, config, cameraPreset, paused, dt)
     },
   }
 }

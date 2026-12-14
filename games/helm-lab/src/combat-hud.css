@@ -1,0 +1,46 @@
+body:not(.combat-open) :is(#gun-row, .combat-hint, .hh-target, .hh-arc) {
+  display: none;
+}
+
+#hud-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+#combat-toggle {
+  --guard: #ffbd58;
+  --inlay: #123044;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+  padding: 0;
+  background: linear-gradient(#14394ef5, #071c2cf5);
+  color: #fff1cb;
+  border: 1px solid #efc172cf;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 2px #fff2,
+    0 3px 9px #0015255c;
+  font:
+    700 13px system-ui,
+    sans-serif;
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+#combat-toggle[aria-expanded="true"] {
+  --guard: #8c431d;
+  --inlay: #ffda86;
+  background: linear-gradient(#ffe8af, #e6af50);
+  border-color: #ffedbe;
+  color: #0e293a;
+}
+
+#combat-toggle:focus-visible {
+  outline: 2px solid #79efff;
+  outline-offset: 3px;
+}

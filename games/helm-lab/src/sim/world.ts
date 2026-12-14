@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat'
+import { DEFAULT_ELEVATION_DEG, GunnerySystem } from './gunnery.ts'
 import { HelmSim } from './helm-sim.ts'
 import { contourPoint, wallSegments } from './island-shape.ts'
 import {
@@ -13,6 +14,8 @@ import {
 import { createScenarioSpec } from './scenarios.ts'
 import { ISLAND_ROCK_RATIO } from './seabed.ts'
 import {
+  type AimPreview,
+  type BroadsideSide,
   createShipConfig,
   HelmInput,
   HullState,
@@ -25,6 +28,7 @@ import {
   type Vec3,
   WaveSample,
 } from './types.ts'
+import type { Harbor } from './voyage.ts'
 import { buildParams, effectiveSeaState, sampleFast, sampleSurface, wrapTime } from './waves.ts'
 
 /**
@@ -276,6 +280,8 @@ export class HelmWorld {
   readonly seed: number
   readonly scenario: ScenarioSpec
   readonly sim: HelmSim
+  /** Pure broadside gunnery: stations, reloads, pooled balls and island target damage. */
+  readonly gunnery: GunnerySystem
   /** The dynamic hull body (origin = centre of mass). */
   readonly hull: RAPIER.RigidBody
   readonly buoyBodies: readonly RAPIER.RigidBody[]
@@ -308,12 +314,18 @@ export class HelmWorld {
   private readonly bodyPosScratch: Vec3 = vec3()
   private readonly bodyVelScratch: Vec3 = vec3()
   private readonly bodyQuatScratch: Quat = identityQuat()
+  /** Bound once so the per-tick gun callback never allocates. */
+  private readonly applyRecoilImpulse = (impulse: Vec3, worldPoint: Vec3): void => {
+    this.hull.applyImpulseAtPoint(impulse, worldPoint, true)
+  }
   private disposed = false
 
   private constructor(seed: number, scenario: ScenarioSpec, config: ShipConfig) {
     this.seed = seed
     this.scenario = scenario
     this.sim = new HelmSim(seed, scenario, config)
+    this.gunnery = new GunnerySystem(scenario, seed)
+    this.syncGunneryTelemetry()
 
     this.rapierWorld = new RAPIER.World({ x: 0, y: GRAVITY_Y, z: 0 })
     this.rapierWorld.timestep = TICK_DT
@@ -409,6 +421,11 @@ export class HelmWorld {
     )
   }
 
+  /** Current hull kinematic state (read-only snapshot reference). */
+  getHullState(): HullState {
+    return this.hullState
+  }
+
   /** One tick from an optional bridge/benchmark input; an empty source means "live input". */
   stepTick(input?: HelmInputSource, dt = TICK_DT): HelmStepResult {
     if (this.disposed) throw new Error('HelmWorld.stepTick() called after dispose()')
@@ -460,12 +477,52 @@ export class HelmWorld {
     }
     this.sim.updatePostSolverTelemetry(this.hullState, dt)
 
+    this.gunnery.step(
+      dt,
+      this.physicsTickCount,
+      this.hullState,
+      this.sim.config,
+      this.scenario,
+      this.currentWaveParams(),
+      this.sim.elapsed,
+      this.sim.telemetry.rollRateDegS,
+      this.applyRecoilImpulse,
+    )
+    this.syncGunneryTelemetry()
+
     this.stepResult.contactCount = this.contactCount
     this.stepResult.lastContactImpulse = this.lastContactImpulse
     return this.stepResult
   }
 
-  /** For physics tests: teleport the hull, keeping the interpolation history consistent. */
+  /** Place the vessel in the channel, ready to leave. Preserve time, weather and the crew's log. */
+  moor(port: Harbor): void {
+    const wave = this.buoyWaveSample
+    sampleFast(this.currentWaveParams(), port.x, port.z, wrapTime(this.sim.elapsed), wave)
+    this.forceHullPose(vec3(port.x, wave.height, port.z), (-port.heading * Math.PI) / 180)
+    this.setInput(0, 0, 0, 0, this.sim.telemetry.autoTrim, false)
+    Object.assign(this.sim.telemetry, {
+      sailHoist: 0,
+      reefStage: 'FURLED',
+      sailBacked: false,
+      sailBillow: 0,
+      rudderAngleRad: 0,
+      heelDeg: 0,
+      pitchDeg: 0,
+      rollRateDegS: 0,
+      anchorDown: false,
+      anchorDragging: false,
+      anchorTension: 0,
+      rowStamina: 1,
+      rowWinded: false,
+      rowEffort: 0,
+      aground: false,
+    })
+    const { pos, quat, vel } = this.hullState
+    this.sim.primeHull(pos, quat, vel)
+  }
+
+  /** Reposition the hull, keeping the interpolation history consistent. */
   forceHullPose(pos: Vec3, yaw: number, vel: Vec3 = vec3()): void {
     this.hull.setTranslation({ x: pos.x, y: pos.y, z: pos.z }, true)
     this.hull.setRotation(quatFromAxisAngle(vec3(0, 1, 0), yaw), true)
@@ -507,6 +564,46 @@ export class HelmWorld {
 
   getTelemetry(): Telemetry {
     return this.sim.telemetry
+  }
+
+  /**
+   * Fires the named broadside. `side` is `-1` for port and `+1` for starboard; the elevation and
+   * traverse default to the level broadside. Returns false (and emits a `'dry-fire'` event on
+   * `gunnery.lastEvents`) while that side is reloading or awash.
+   */
+  fireBroadside(
+    side: BroadsideSide,
+    elevationDeg: number = DEFAULT_ELEVATION_DEG,
+    traverseDeg = 0,
+  ): boolean {
+    if (this.disposed) throw new Error('HelmWorld.fireBroadside() called after dispose()')
+    return this.gunnery.fire(
+      side,
+      elevationDeg,
+      traverseDeg,
+      this.hullState,
+      this.sim.config,
+      this.currentWaveParams(),
+      this.sim.elapsed,
+      this.sim.telemetry.rollRateDegS,
+    )
+  }
+
+  /** Horizon-stabilized firing solution for one broadside, with landing spot and target lock. */
+  computeAimPreview(
+    side: BroadsideSide,
+    elevationDeg: number = DEFAULT_ELEVATION_DEG,
+    traverseDeg = 0,
+  ): AimPreview {
+    return this.gunnery.computeAimPreview(
+      side,
+      elevationDeg,
+      traverseDeg,
+      this.hullState,
+      this.sim.config,
+      this.currentWaveParams(),
+      this.sim.elapsed,
+    )
   }
 
   getConfig(): ShipConfig {
@@ -819,6 +916,26 @@ export class HelmWorld {
   private readHullPose(out: HullState): void {
     readBodyPose(this.hull, out)
     out.isSleeping = this.hull.isSleeping()
+  }
+
+  /** Current sea-state wave table (built once at startup if the sim has not stepped yet). */
+  private currentWaveParams(): Float64Array {
+    if (this.sim.waveParams.length > 0) return this.sim.waveParams
+    return buildParams(
+      effectiveSeaState(this.scenario.seaState, this.sim.config.sea_state_override),
+    )
+  }
+
+  /** Publishes the gunnery summary fields the HUD/bench tiers read from `Telemetry`. */
+  private syncGunneryTelemetry(): void {
+    const telemetry = this.sim.telemetry
+    telemetry.targetsHit = this.gunnery.targetsHit
+    telemetry.targetsDestroyed = this.gunnery.targetsDestroyed
+    telemetry.targetsTotal = this.gunnery.targets.length
+    telemetry.portReload = this.gunnery.portReload
+    telemetry.starboardReload = this.gunnery.starboardReload
+    telemetry.portAwash = this.gunnery.portAwash
+    telemetry.starboardAwash = this.gunnery.starboardAwash
   }
 
   private readBuoyPose(index: number, out: BodyPose): void {

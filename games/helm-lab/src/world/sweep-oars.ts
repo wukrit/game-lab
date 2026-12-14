@@ -1,6 +1,6 @@
 // Port of games/helm-lab/sweep_oars.gd: the auxiliary sweep-oar bank.
 //
-// One shared hex-lofted shaft + rectangular blade `BufferGeometry` whose origin is the rowlock
+// One shared tapered shaft + painted blade `BufferGeometry` whose origin is the rowlock
 // and whose loom runs outboard along local +X. Two `InstancedMesh` banks (port and starboard)
 // cover 10, 12 or 16 oars with two draw calls; both are hidden outright while stowed (the static
 // oar-port rings stay visible), so normal sailing and every benchmark pay no GPU cost. `advance()` is called once per simulation tick and
@@ -20,6 +20,7 @@ import type { ResourceScope } from '@lab/core'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import {
   BufferGeometry,
+  Color,
   DynamicDrawUsage,
   Float32BufferAttribute,
   Group,
@@ -103,7 +104,8 @@ export function buildOarGeometry(oarLength: number): BufferGeometry {
     { x: throat * 0.45, halfY: SHAFT_HALF_MID, halfZ: SHAFT_HALF_MID },
     { x: throat, halfY: SHAFT_HALF_THROAT, halfZ: SHAFT_HALF_THROAT },
   ]
-  loftRings(positions, shaft, 6)
+  loftRings(positions, shaft, 8)
+  const loomVertices = positions.length
 
   // Blade: flat in Z and deep in Y, so a vertical blade (feather = 0) bites the water through the
   // drive and a 79 deg roll around the loom feathers it flat for the recovery.
@@ -121,10 +123,22 @@ export function buildOarGeometry(oarLength: number): BufferGeometry {
     },
     { x: oarLength, halfY: BLADE_TIP_HALF_Y, halfZ: BLADE_TIP_HALF_Z },
   ]
-  loftRings(positions, blade, 4)
+  loftRings(positions, blade, 8)
+
+  // Painted tips follow the blade through feathering and require no additional draw.
+  const colours: number[] = []
+  const wood = new Color(OAR_COLOR),
+    blue = new Color(0x14364a),
+    brass = new Color(0xf6bf55)
+  for (let i = 0; i < positions.length; i += 3) {
+    const t = ((positions[i] ?? 0) - throat) / bladeLength
+    const c = i < loomVertices ? wood : t < 0.3 ? blue : t > 0.93 ? brass : wood
+    colours.push(c.r, c.g, c.b)
+  }
 
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('color', new Float32BufferAttribute(colours, 3))
   geometry.computeVertexNormals()
   geometry.computeBoundingSphere()
   return geometry
@@ -288,7 +302,7 @@ export function createSweepOars(scope: ResourceScope): HelmSweepOars {
   group.add(banks)
 
   const oarMaterial = scope.trackMaterial(
-    new MeshStandardNodeMaterial({ color: OAR_COLOR, roughness: 0.82, metalness: 0.04 }),
+    new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.04 }),
   )
   const portMaterial = scope.trackMaterial(
     new MeshStandardNodeMaterial({ color: OAR_PORT_COLOR, roughness: 0.55, metalness: 0.35 }),

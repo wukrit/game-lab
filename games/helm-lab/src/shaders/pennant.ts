@@ -37,7 +37,6 @@ import {
   mix,
   normalView,
   positionGeometry,
-  positionView,
   positionViewDirection,
   select,
   sin,
@@ -47,7 +46,6 @@ import {
   uniform,
   varying,
   vec3,
-  vec4,
 } from 'three/tsl'
 import {
   Color,
@@ -60,16 +58,12 @@ import {
   type NodeBuilder,
   Vector3,
 } from 'three/webgpu'
+import { createSurfaceFog } from './fog.ts'
 
 /** Godot `GOLD_LIN`: warm brass thread inside the ink binding. Already linear. */
 const GOLD = vec3(0.58, 0.37, 0.08)
 /** Godot `INK_LIN`: marine dark ink for the binding. Already linear. */
 const INK = vec3(0.016, 0.018, 0.024)
-
-/** Scene fog colour from `view.gd` (`#94cbe0`), linear-sRGB. */
-const FOG_COLOR = '#94cbe0'
-/** Godot `FOG_DENSITY`; the fog factor is `1 - exp(-depth * density)`. */
-const FOG_DENSITY = 0.0012
 
 /** Harmonic 211 of TAU / 120 s: the slow, heavy flap (`u_omega_a`). */
 const OMEGA_A = (211 * (Math.PI * 2)) / 120
@@ -191,7 +185,6 @@ export function createPennantMaterial(opts: PennantMaterialOptions = {}): Pennan
   const uEmissionEnergy = uniform(opts.emissionEnergy ?? 0.35)
   const uPennantColor = linearColor(opts.color ?? DEFAULT_COLOR)
   const uEmissionColor = linearColor(opts.glow ?? DEFAULT_GLOW)
-  const uFogColor = linearColor(FOG_COLOR)
 
   // --- Vertex stage -----------------------------------------------------------------------
   // Everything derives from the undisplaced mesh: the ribbon is subdivided lengthwise, so the
@@ -262,6 +255,8 @@ export function createPennantMaterial(opts: PennantMaterialOptions = {}): Pennan
 
   // The tip catches the light; the hoist sits in the mast's shadow.
   cloth = cloth.mul(mix(0.94, 1.06, vTrail))
+  const chevron = abs(vTrail.add(abs(vAcross).mul(0.13)).sub(0.41))
+  cloth = mix(cloth, GOLD, float(1).sub(smoothstep(0.032, 0.067, chevron)))
 
   // Ink binding around the silhouette: both long edges plus the hoist and tip caps. The edge
   // threshold lives in the normalised across coordinate, which is anti-aliased against fwidth
@@ -295,13 +290,7 @@ export function createPennantMaterial(opts: PennantMaterialOptions = {}): Pennan
   material.emissiveNode = emissive
   const model = new PennantLightingModel()
   material.setupLightingModel = (() => model) as unknown as typeof material.setupLightingModel
-  // Godot's exponential depth fog, same colour and density as the scene's `#94cbe0` haze.
-  material.setupFog = ((_builder: NodeBuilder, outputNode: Node): Node => {
-    const out = outputNode as Node<'vec4'>
-    const depth = (positionView as Vec3Node).z.negate().max(0)
-    const factor = float(1).sub(depth.mul(-FOG_DENSITY).exp()).clamp(0, 1)
-    return vec4(mix(out.rgb, uFogColor, factor), out.a)
-  }) as typeof material.setupFog
+  material.setupFog = createSurfaceFog()
 
   return {
     material,

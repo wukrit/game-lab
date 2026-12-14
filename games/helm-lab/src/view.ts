@@ -9,7 +9,7 @@
 //
 // The scene fog is a `FogExp2`: Three only builds a scene fog node when `scene.fog` is set, which
 // is what makes r187 call `setupFog()` on every custom node material. Each custom material
-// overrides that hook with the exact Godot linear-depth curve `1 - exp(-depth * 0.0012)`.
+// overrides that hook with the shared exponential fog and its near-camera fade.
 
 import { ResourceScope, type ShadowQuality } from '@lab/core'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -23,6 +23,7 @@ import {
   Group,
   HemisphereLight,
   InstancedMesh,
+  LOD,
   type Material,
   Matrix4,
   Mesh,
@@ -65,36 +66,49 @@ import {
   headsailSideForWind,
 } from './assets/headsail-layout.ts'
 import { accent, bandA, bandB, emission, headsails, SAIL_CANVAS } from './assets/sail-palette.ts'
+import { createWeatherMaps } from './assets/weather-maps.ts'
 import { CAMERA_PRESETS, type CameraPreset, HelmCameraRig } from './camera.ts'
 import { createHelmDebugGizmos } from './debug-gizmos.ts'
+import { createAtmosphere } from './shaders/atmosphere.ts'
 import { type CelMaterialHandle, createCelMaterial, type PlankMode } from './shaders/cel-surface.ts'
 import {
-  createSkyDomeMaterial,
+  createSurfaceFog,
   FOG_COLOR_HEX,
   FOG_DENSITY,
   GROUND_AMBIENT_HEX,
   SKY_COLOR_HEX,
   SUN_COLOR_HEX,
+  SUN_DIR,
   SUN_ENERGY,
 } from './shaders/fog.ts'
 import { createHullInkMaterial, type HullInkHandle } from './shaders/hull-ink.ts'
 import { createOceanMaterial } from './shaders/ocean.ts'
 import { createPennantMaterial } from './shaders/pennant.ts'
 import { createSailMaterial, type SailMaterial } from './shaders/sail.ts'
+import { createSkyMaterial } from './shaders/sky.ts'
+import { createStarChart } from './shaders/stars.ts'
 import { createWakeMaterial } from './shaders/wake.ts'
 import { normalizedDistance } from './sim/island-shape.ts'
 import { clamp, moveToward, radToDeg, smoothstep } from './sim/math.ts'
-import type { ShipPresetId, Telemetry } from './sim/types.ts'
+import type { BroadsideSide, ShipPresetId, Telemetry } from './sim/types.ts'
+import type { Voyage } from './sim/voyage.ts'
 import { buildWaveShaderPayload, effectiveSeaState, wrapTime } from './sim/waves.ts'
 import type { HelmWorld } from './sim/world.ts'
+import { type CannonFxAimPreview, createCannonFx } from './world/cannon-fx.ts'
 import { IslandBuilder, landmarkPadRadius } from './world/island-builder.ts'
 import { getOceanGeometry, snapOceanOrigin } from './world/ocean-surface.ts'
+import { createSeaMarks } from './world/sea-marks.ts'
 import { createSweepOars } from './world/sweep-oars.ts'
+import { createTargetMeshes, type TargetVisualState } from './world/target-meshes.ts'
 import { createWakeFx } from './world/wake-fx.ts'
+import { createWeatherFx } from './world/weather-fx.ts'
+import { createWildlife } from './world/wildlife.ts'
 
-export { CAMERA_PRESETS, type CameraPreset }
+export { CAMERA_PRESETS, type CameraPreset, type CannonFxAimPreview }
 
 export interface HelmViewOptions {
+  gift: { readonly flying: boolean }
+  voyage: Voyage
   shadowQuality?: ShadowQuality
   pixelRatio?: number
 }
@@ -115,6 +129,11 @@ export interface HelmView {
   getGizmosVisible(): boolean
   setCameraPreset(preset: CameraPreset): void
   getCameraPreset(): CameraPreset
+  getOrbitYaw(): number
+  setBroadsideSide(side: BroadsideSide): void
+  setAimFocus(aiming: boolean, side: BroadsideSide): void
+  addCameraShake(amount: number): void
+  setAimPreview(preview: CannonFxAimPreview | null): void
   snapCamera(world: HelmWorld): void
   orbitCamera(deltaX: number, deltaY: number): void
   resize(width: number, height: number, pixelRatio?: number): void
@@ -170,19 +189,19 @@ const PLANKED_MATERIALS = new Set([
 
 const FORMA_ALBEDO: Record<string, string> = {
   hull: '#9a6a37',
-  timber: '#8f6236',
-  deck_light: '#c99a5e',
-  deck_dark: '#a97a45',
-  trim: '#6b4a2c',
-  brass: '#dcb45a',
-  mast_wood: '#8f6236',
+  timber: '#854629',
+  deck_light: '#dfad70',
+  deck_dark: '#c08456',
+  trim: '#512e25',
+  brass: '#f3b444',
+  mast_wood: '#854629',
   port_dark: '#1a191d',
   iron: '#3f4247',
   glass: '#a8d8e8',
-  window: '#2a4a55',
-  lamp: '#ffd15c',
+  window: '#339baa',
+  lamp: '#ffb444',
   rope: '#b09a73',
-  stone: '#a89a80',
+  stone: '#c3a486',
   white: '#f2f6f8',
   red: '#d23a4a',
   green: '#2f8f5b',
@@ -192,8 +211,8 @@ const FORMA_ALBEDO: Record<string, string> = {
   rock: '#7a766b',
   driftwood: '#8a7a66',
   tuft: '#9a9a4a',
-  roof: '#5c3324',
-  flag: '#141416',
+  roof: '#ac3b2b',
+  flag: '#a62135',
   hulk_timber: '#5c4530',
   hulk_deck: '#6b5238',
   hulk_spar: '#5a4029',
@@ -209,9 +228,9 @@ const FORMA_ALBEDO: Record<string, string> = {
 }
 
 const PRESET_HULL_PALETTE: Record<string, Record<string, string>> = {
-  sloop: { hull: '#8a5730', hull_dark: '#3f2818', hull_light: '#d8bd86' },
-  brigantine: { hull: '#a97538', hull_dark: '#342416', hull_light: '#d8b05c' },
-  galleon: { hull: '#94622b', hull_dark: '#221a13', hull_light: '#d09a3e' },
+  sloop: { hull: '#99402c', hull_dark: '#202439', hull_light: '#ffdd91' },
+  brigantine: { hull: '#6c3a26', hull_dark: '#093041', hull_light: '#f5bb59' },
+  galleon: { hull: '#493032', hull_dark: '#18182c', hull_light: '#e19d3a' },
 }
 
 const ONE = new Vector3(1, 1, 1)
@@ -240,9 +259,9 @@ function plankProfile(materialName: string, shipLength: number): PlankProfile {
       width: 0.24,
       length: 2.8,
       sheerCurve: 0.2 / Math.max(0.25 * length * length, 0.25),
-      seamDarkness: 0.52,
+      seamDarkness: 0.36,
       bevelStrength: 0.22,
-      toneVariation: 0.065,
+      toneVariation: 0.105,
     }
   }
   if (materialName === 'deck_light' || materialName === 'deck_dark') {
@@ -252,7 +271,7 @@ function plankProfile(materialName: string, shipLength: number): PlankProfile {
       width: 0.2715,
       length: 2.2,
       sheerCurve: 0,
-      seamDarkness: 0.44,
+      seamDarkness: 0.31,
       bevelStrength: 0.16,
       toneVariation: 0.055,
     }
@@ -277,7 +296,7 @@ function plankProfile(materialName: string, shipLength: number): PlankProfile {
     sheerCurve: 0,
     seamDarkness: 0.55,
     bevelStrength: 0.18,
-    toneVariation: 0.065,
+    toneVariation: 0.105,
   }
 }
 
@@ -335,9 +354,13 @@ function linearFromSrgb(r: number, g: number, b: number): Color {
  * `dispose()` it before dropping the world. All shared Forma / island / ocean geometries stay
  * alive across resets by design.
  */
-export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}): HelmView {
+export function createHelmView(world: HelmWorld, options: HelmViewOptions): HelmView {
   const scope = new ResourceScope()
   const scene = new Scene()
+  const air = createAtmosphere(scope, world.sim.weather)
+  const weatherFx = createWeatherFx(scene, scope, air, world.sim.weather)
+  const wildlife = createWildlife(scene, scope, world, air)
+  const updateMarks = createSeaMarks(scene, scope, world, air, options.voyage)
   scene.background = new Color(FOG_COLOR_HEX)
   scene.fog = new FogExp2(FOG_COLOR_HEX, FOG_DENSITY)
 
@@ -364,14 +387,17 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
       const key = 'lamp'
       const cached = materialCache.get(key)
       if (cached !== undefined) return cached
-      const lamp = new MeshBasicNodeMaterial({ color: '#ffd15c' })
+      const lamp = new MeshBasicNodeMaterial({ color: '#ffb444' })
       lamp.color.multiplyScalar(1.35)
       trackMaterial(lamp)
       materialCache.set(key, lamp)
       return lamp
     }
 
-    const baseColor = opts.colorOverride ?? FORMA_ALBEDO[materialName] ?? '#b8b8b8'
+    const baseColor =
+      opts.colorOverride ??
+      (materialName === 'accent' ? accent(selectedPreset) : FORMA_ALBEDO[materialName]) ??
+      '#b8b8b8'
     const applyPlanks = opts.applyPlanks === true && PLANKED_MATERIALS.has(materialName)
     const profile = plankProfile(materialName, opts.shipLength ?? length)
     const waterlineY = opts.waterlineY ?? -1000
@@ -390,7 +416,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
 
     let specular = 0
     let shininess = 18
-    let bandFloor = 0.08
+    let bandFloor = 0.12
     if (materialName === 'brass') {
       specular = 0.85
       shininess = 26
@@ -401,6 +427,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
       specular = 0.9
       shininess = 40
     } else if (materialName === 'hull') {
+      bandFloor = 0.22
       specular = 0.06
       shininess = 22
     } else if (materialName === 'stone') {
@@ -408,6 +435,8 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
     }
 
     const handle = createCelMaterial({
+      air,
+      litWindows: materialName === 'window',
       albedo: baseColor,
       bandFloor,
       bandStep: 0.3,
@@ -423,6 +452,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
       toneVariation: profile.toneVariation,
       waterlineY,
       waterlineWidth,
+      masonry: materialName === 'stone',
     })
     trackMaterial(handle.material)
     if (applyPlanks && profile.mode !== 0) {
@@ -435,12 +465,24 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
 
   // --- Sky & lights ---------------------------------------------------------------------
 
+  // The weather sample is ready before the first paused frame.
+  const initialSeaState = effectiveSeaState(scenario.seaState, config.sea_state_override)
+  const initialStorm = world.sim.weather.local.cloud
+  const maps = createWeatherMaps(scope)
   const skyGeometry = scope.track(new SphereGeometry(900, 24, 16))
-  const skyMaterial = scope.trackMaterial(createSkyDomeMaterial())
-  const sky = new Mesh(skyGeometry, skyMaterial)
-  sky.frustumCulled = false
-  sky.renderOrder = -10
-  scene.add(sky)
+  // The handle owns the material (the shared cloud atlas is module-cached and never disposed).
+  const sky = scope.track(
+    createSkyMaterial(maps.bank, air, createStarChart(scope), {
+      storm: initialStorm,
+      windToDeg: scenario.windToDeg,
+    }),
+  )
+  const skyMesh = new Mesh(skyGeometry, sky.material)
+  skyMesh.frustumCulled = false
+  skyMesh.renderOrder = -10
+  scene.add(skyMesh)
+  // Frame 0 cloud offset: same clock the sim will publish once it starts stepping.
+  sky.setClock(world.sim.elapsed, scenario.windToDeg, initialStorm)
 
   const sunQuality = shadowSettings(options.shadowQuality)
   const sun = new DirectionalLight(SUN_COLOR_HEX, SUN_ENERGY)
@@ -460,16 +502,19 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
   scene.add(sun.target)
   scope.trackObject(sun)
 
-  const hemisphere = new HemisphereLight(SKY_COLOR_HEX, GROUND_AMBIENT_HEX, 0.34)
+  const hemisphere = new HemisphereLight(SKY_COLOR_HEX, GROUND_AMBIENT_HEX, 0.47)
   scene.add(hemisphere)
   scope.trackObject(hemisphere)
 
   // --- Ocean ----------------------------------------------------------------------------
 
-  const seaState = effectiveSeaState(scenario.seaState, config.sea_state_override)
-  const oceanMat = createOceanMaterial()
+  const seaState = initialSeaState
+  const oceanMat = createOceanMaterial(maps.sea, air)
+  // Keep the far-sea sun glitter on the exact same solar vector as the sky's disc.
+  oceanMat.uniforms.uSunDir.value.set(SUN_DIR[0], SUN_DIR[1], SUN_DIR[2])
   oceanMat.applyWavePayload(buildWaveShaderPayload(seaState))
   trackMaterial(oceanMat.material)
+  oceanMat.uniforms.uHullSize.value.set(beam * 0.5, length * 0.5)
   const ocean = new Mesh(getOceanGeometry(), oceanMat.material)
   ocean.castShadow = false
   ocean.receiveShadow = true
@@ -513,6 +558,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
 
   const terrainMaterial = trackMaterial(
     createCelMaterial({
+      air,
       albedo: '#ffffff',
       vertexColors: true,
       bandFloor: 0.06,
@@ -522,19 +568,24 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
   for (let index = 0; index < builders.length; index++) {
     const builder = builders[index]
     if (builder === undefined) continue
-    const geometry = builder.buildMesh()
-    const mesh = new Mesh(geometry, terrainMaterial)
-    mesh.position.set(builder.island.pos.x, 0, builder.island.pos.z)
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    scene.add(mesh)
+    const { close, distant } = builder.buildLevels()
+    const island = new LOD()
+    island.position.set(builder.island.pos.x, 0, builder.island.pos.z)
+    const distance = builder.island.radius + 155
+    for (const geometry of [close, distant]) {
+      const mesh = new Mesh(geometry, terrainMaterial)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      island.addLevel(mesh, geometry === close ? 0 : distance, 0.12)
+    }
+    scene.add(island)
   }
 
   const attachHullInk = (parent: Mesh, geometry: BufferGeometry): void => {
     geometry.computeBoundingBox()
     const box = geometry.boundingBox
     const centreY = box === null ? 0 : (box.min.y + box.max.y) * 0.5
-    const ink = createHullInkMaterial({ hullCentreY: centreY, outlinePx: 2, pixelRatio })
+    const ink = createHullInkMaterial({ hullCentreY: centreY, outlinePx: 1.24, pixelRatio })
     trackMaterial(ink.material)
     inkHandles.push(ink)
     const inkMesh = new Mesh(geometry, ink.material)
@@ -558,7 +609,16 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
     const position = modelOptions.position
     const rotation = modelOptions.rotation
     for (const [materialName, geometry] of groups) {
-      const mesh = new Mesh(geometry, formaMaterial(materialName))
+      const wood = materialName.endsWith('_timber') || materialName.endsWith('_deck')
+      const surface = wood ? (materialName.endsWith('_deck') ? 'deck_dark' : 'hull') : materialName
+      const mesh = new Mesh(
+        geometry,
+        formaMaterial(surface, {
+          colorOverride: FORMA_ALBEDO[materialName],
+          applyPlanks: true,
+          shipLength: 16,
+        }),
+      )
       if (position !== undefined) mesh.position.copy(position)
       if (rotation !== undefined) mesh.rotation.set(rotation.x, rotation.y, rotation.z)
       mesh.scale.copy(scale)
@@ -579,6 +639,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
     scene.add(root)
     if (landmark.kind === 'lighthouse') {
       addFormaModel(root, 'lighthouse')
+      weatherFx.lighthouse(root)
     } else if (landmark.kind === 'fort') {
       addFormaModel(root, 'fort')
     } else if (landmark.kind === 'jetty') {
@@ -602,6 +663,30 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
     position: new Vector3(0, -0.35, 0),
     ink: true,
   })
+  let hulkSinkAge = 0
+
+  // --- Gunnery targets & cannon VFX ----------------------------------------------------
+  const cannonFx = createCannonFx(scene, scope)
+  const targetMeshes = createTargetMeshes(
+    scene,
+    scope,
+    scenario.targets.map((target) => ({
+      id: target.id,
+      kind: target.kind,
+      pos: { x: target.pos.x, y: target.baseY, z: target.pos.z },
+      yaw: target.yaw,
+      floating: target.floating,
+      maxHp: target.maxHp,
+    })),
+  )
+  const targetVisualStates: TargetVisualState[] = scenario.targets.map((target) => ({
+    id: target.id,
+    hp: target.maxHp,
+    maxHp: target.maxHp,
+    hitFlashTicks: 0,
+    destroyed: false,
+  }))
+  let activeAimPreview: CannonFxAimPreview | null = null
 
   // --- Buoys: one InstancedMesh per (kind prefix, material) bucket -----------------------
 
@@ -683,6 +768,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
   hullGroup.matrixWorldNeedsUpdate = true
   shipRoot.add(hullGroup)
 
+  weatherFx.lanterns(hullGroup, selectedPreset)
   const transform = hullTransform(config)
   const localWaterline = -transform.oy / Math.max(transform.sy, 0.001)
   const localWaterlineWidth = Math.max(0.16, draft * 0.12) / Math.max(transform.sy, 0.001)
@@ -789,25 +875,37 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
     }
   }
 
-  const sailGeometry = scope.track(buildSquareSailGeometry(10, 8))
-  const sailMaterial = createSailMaterial({
+  const sailGeometry = scope.track(buildSquareSailGeometry(20, 12))
+  const squareOptions = {
     sailColor: SAIL_CANVAS,
     stripeColor: accent(selectedPreset),
     bandACenter: bandA(selectedPreset).center,
     bandAWidth: bandA(selectedPreset).width,
     bandBCenter: bandB(selectedPreset).center,
     bandBWidth: bandB(selectedPreset).width,
-    belly: 0.58,
+    belly: length * 0.069,
     luffPin: 0,
     clothMode: 1,
     flutterAmp: 0.14,
-  })
+  }
+  const sailMaterial = createSailMaterial({ ...squareOptions, windRose: true })
+  const topsail = createSailMaterial({ ...squareOptions, belly: length * 0.044 })
   trackMaterial(sailMaterial.material)
+  trackMaterial(topsail.material)
 
   const yardGeometry = getMergedFitting('yard_')
   const bowSprit = bowspritTip(config)
   const foreZ = foreMast.z
   const foreH = foreMast.height
+
+  // The lower stay and two lateral braces meet the spar below the headsail.
+  // They share the ship's rigging buffer and scale with the tuned hull.
+  rigSegments.push({ a: new Vector3(0, deck * 0.42, -length * 0.5), b: bowSprit, radius: 0.024 })
+  for (const side of [-1, 1]) {
+    const z = -length * 0.327
+    const x = hullSideAt(hullVerts, config, z, deck)
+    rigSegments.push({ a: new Vector3(side * x, deck, z), b: bowSprit, radius: 0.016 })
+  }
 
   for (let m = 0; m < masts.length; m++) {
     const station = masts[m]
@@ -845,48 +943,93 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
     for (let tier = 0; tier < 2; tier++) {
       const heightRatio = tier === 0 ? 0.54 : 0.82
       const yardY = deck + mastH * heightRatio
-      let sailWidth = length * (tier === 0 ? 0.4 : 0.27)
+      let sailWidth = length * (tier === 0 ? 0.47 : 0.335)
       if (m === 2) sailWidth *= 0.82
-      const sailHeight = mastH * (tier === 0 ? 0.27 : 0.18)
+      const sailHeight = mastH * (tier === 0 ? 0.32 : 0.208)
 
       const pivot = new Group()
-      pivot.position.set(0, yardY, mz - 0.16)
+      const yardOffset = -0.16
+      pivot.position.set(0, yardY, mz)
       shipRoot.add(pivot)
       yardPivots.push(pivot)
 
       if (yardGeometry !== null) {
         const yard = new Mesh(yardGeometry, formaMaterial('mast_wood'))
         yard.scale.set((sailWidth * 1.16) / 1.06, 1, 1)
+        yard.position.z = yardOffset
         yard.castShadow = true
         yard.receiveShadow = true
         pivot.add(yard)
+        // Pivot about the mast so the two lifts stay pinned while the yard turns.
+        const apex = new Vector3(0, mastH * (tier === 0 ? 0.17 : 0.155), 0)
+        const lifts = buildRiggingGeometry(
+          [-1, 1].map((side) => ({
+            a: new Vector3(side * sailWidth * 0.552, 0, yardOffset),
+            b: apex,
+            radius: 0.0135,
+          })),
+        )
+        if (lifts) pivot.add(new Mesh(scope.track(lifts), formaMaterial('port_dark')))
       }
 
-      const sail = new Mesh(sailGeometry, sailMaterial.material)
+      const sail = new Mesh(sailGeometry, tier === 0 ? sailMaterial.material : topsail.material)
       sail.scale.set(sailWidth, sailHeight, 1)
-      sail.position.set(0, -0.05, 0)
+      sail.position.set(0, -0.05, yardOffset)
       sail.castShadow = true
-      sail.receiveShadow = true
+      // Thin two-sided cloth self-shadows badly at grazing angles. Its folds and
+      // transmission are lit in the sail shader, while it still shadows the deck.
+      sail.receiveShadow = false
       pivot.add(sail)
     }
 
     for (const side of [-1, 1]) {
-      for (const dz of [-0.06, 0.06]) {
+      const shrouds: Vector3[] = []
+      const top = new Vector3(0, deck + mastH * 0.75, mz)
+      for (const dz of [-0.057, 0.057]) {
         const landZ = mz + length * dz
         let landX = hullSideAt(hullVerts, config, landZ, deck + 0.05) + 0.06
         if (landX <= 0.06) {
           landX = sweepHalfWidth(selectedPreset, landZ, length, beam) + 0.06
         }
+        const foot = new Vector3(side * landX, deck + 0.1, landZ)
+        shrouds.push(foot)
+        rigSegments.push({ a: top, b: foot, radius: 0.021 })
+      }
+      const [a, b] = shrouds
+      if (a && b) {
+        // Shrouds split at the crosstrees. Thicker short sections at deck
+        // level suggest the paired deadeyes securing each line.
+        for (const foot of [a, b]) {
+          const block = foot.clone().lerp(top, 0.051)
+          rigSegments.push({ a: foot, b: block, radius: 0.042 })
+          rigSegments.push({ a: block, b: foot.clone().lerp(top, 0.068), radius: 0.068 })
+        }
+        const spreader = new Vector3(side * fat * 0.32, deck + mastH * 0.715, mz)
         rigSegments.push({
-          a: new Vector3(0, deck + mastH * 0.9, mz),
-          b: new Vector3(side * landX, deck + 0.1, landZ),
-          radius: 0.025,
+          a: spreader,
+          b: new Vector3(0, deck + mastH * 0.956, mz),
+          radius: 0.016,
         })
+        if (m === masts.length - 1) {
+          const landZ = length * 0.391
+          const landX = hullSideAt(hullVerts, config, landZ, deck)
+          rigSegments.push({
+            a: new Vector3(0, deck + mastH * 0.956, mz),
+            b: new Vector3(side * landX, deck, landZ),
+            radius: 0.019,
+          })
+        }
+        const steps = Math.floor(mastH * 1.38)
+        for (let j = 1; j <= steps; j++) {
+          const t = (j / (steps + 1)) * 0.76
+          rigSegments.push({ a: a.clone().lerp(top, t), b: b.clone().lerp(top, t), radius: 0.012 })
+        }
       }
     }
+    const previous = masts[m - 1]
     rigSegments.push({
       a: new Vector3(0, deck + mastH * 0.95, mz),
-      b: bowSprit.clone(),
+      b: previous ? new Vector3(0, deck + previous.height * 0.74, previous.z) : bowSprit.clone(),
       radius: 0.022,
     })
   }
@@ -898,7 +1041,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
   let headsailSide = headsailSideForWind(headsailInitialWind, scenario.spawnYaw, 1)
 
   const headsailCount = Math.max(1, headsails(selectedPreset))
-  const headsailGeometry = scope.track(buildHeadsailGeometry(6, 8))
+  const headsailGeometry = scope.track(buildHeadsailGeometry(10, 12))
   const headsailNodes: Group[] = []
   const headsailMaterials: SailMaterial[] = []
   const headsailSides: number[] = []
@@ -938,7 +1081,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
     shipRoot.add(node)
     const cloth = new Mesh(headsailGeometry, material.material)
     cloth.castShadow = true
-    cloth.receiveShadow = true
+    cloth.receiveShadow = false
     node.add(cloth)
     headsailNodes.push(node)
     headsailMaterials.push(material)
@@ -970,10 +1113,8 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
   }
 
   // Masthead pennants share one accent material and the same apparent-wind halo.
-  const pennantLength = Math.max(1.2, length * 0.16)
-  const pennantGeometry = scope.track(
-    buildPennantGeometry(pennantLength, Math.max(0.24, length * 0.032)),
-  )
+  const pennantLength = Math.max(1.2, length * 0.205)
+  const pennantGeometry = scope.track(buildPennantGeometry(pennantLength, pennantLength * 0.2, 20))
   const pennantMaterial = createPennantMaterial({
     color: accent(selectedPreset),
     glow: emission(selectedPreset),
@@ -981,12 +1122,17 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
   })
   trackMaterial(pennantMaterial.material)
   const pennants: Group[] = []
+  let flyingGold = false
+  const originalCloth = pennantMaterial.uniforms.uPennantColor.value.clone()
+  const originalGlow = pennantMaterial.uniforms.uEmissionColor.value.clone()
+  const goldCloth = new Vector3(1, 0.53, 0.035)
+  const goldGlow = new Vector3(0.82, 0.32, 0.015)
   for (let m = 0; m < masts.length; m++) {
     const station = masts[m]
     if (station === undefined) continue
     const node = new Group()
     node.name = m === mainIndex ? 'WindPennant' : `WindPennant_${m}`
-    node.position.set(0, deck + station.height + 0.45, station.z)
+    node.position.set(0, deck + station.height - pennantLength * 0.1, station.z)
     shipRoot.add(node)
     const flag = new Mesh(pennantGeometry, pennantMaterial.material)
     flag.castShadow = false
@@ -997,7 +1143,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
 
   // --- Wake & spray ---------------------------------------------------------------------
 
-  const wakeMaterial = createWakeMaterial()
+  const wakeMaterial = createWakeMaterial(maps.sea, air)
   trackMaterial(wakeMaterial.material)
   wakeMaterial.uniforms.uBeam.value = beam
   wakeMaterial.uniforms.uShipLength.value = length
@@ -1031,16 +1177,14 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
   let backedVisual = 0
   let lastWorld = world
 
+  const allSails = [sailMaterial, topsail, ...headsailMaterials]
+  for (const m of [...allSails, pennantMaterial]) m.material.setupFog = createSurfaceFog(air.fog)
   const updateSailUniforms = (telemetry: Telemetry): void => {
     const billow = telemetry.sailBillow
     const luff = telemetry.sailLuff
     const reef = clamp(telemetry.sailHoist, 0.08, 1)
     const efficiency = telemetry.sailEfficiency
-    sailMaterial.uniforms.uBillow.value = billow
-    sailMaterial.uniforms.uLuff.value = luff
-    sailMaterial.uniforms.uReef.value = reef
-    sailMaterial.uniforms.uEfficiency.value = efficiency
-    for (const material of headsailMaterials) {
+    for (const material of allSails) {
       material.uniforms.uBillow.value = billow
       material.uniforms.uLuff.value = luff
       material.uniforms.uReef.value = reef
@@ -1099,17 +1243,34 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
   }
 
   const updateSky = (): void => {
-    sky.position.set(camera.position.x, 0, camera.position.z)
+    weatherFx.update(camera)
+    updateMarks()
+    wildlife.update(hullPosition, hullQuaternion, world.getTelemetry().speedMs)
+    skyMesh.position.set(camera.position.x, 0, camera.position.z)
   }
 
   const updateSun = (): void => {
+    air.update(
+      hullPosition.x,
+      hullPosition.z,
+      world.sim.elapsed,
+      sky,
+      oceanMat.uniforms,
+      sun,
+      hemisphere,
+    )
+    if (scene.fog instanceof FogExp2) {
+      scene.fog.density = air.fog.density.value
+      const hue = air.fog.color.value
+      scene.fog.color.setRGB(hue.x, hue.y, hue.z)
+    }
     sunTargetPosition.set(
       Math.round(hullPosition.x / SHADOW_SNAP) * SHADOW_SNAP,
       Math.round(hullPosition.y / SHADOW_SNAP) * SHADOW_SNAP,
       Math.round(hullPosition.z / SHADOW_SNAP) * SHADOW_SNAP,
     )
     sun.target.position.copy(sunTargetPosition)
-    sun.position.copy(sunTargetPosition).add(SUN_OFFSET)
+    sun.position.copy(sunTargetPosition).addScaledVector(sky.uniforms.uSunDir.value, 98)
     sun.target.updateMatrixWorld()
   }
 
@@ -1164,10 +1325,26 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
 
     sync(tickWorld, alpha, frameDt, orbitActive, paused) {
       lastWorld = tickWorld
+      if (flyingGold !== options.gift.flying) {
+        flyingGold = options.gift.flying
+        pennantMaterial.uniforms.uPennantColor.value.copy(flyingGold ? goldCloth : originalCloth)
+        pennantMaterial.uniforms.uEmissionColor.value.copy(flyingGold ? goldGlow : originalGlow)
+        for (const node of pennants) node.scale.set(1, flyingGold ? 1.85 : 1, flyingGold ? 1.35 : 1)
+      }
       const pose = tickWorld.getHullRenderPose(alpha)
       hullPosition.set(pose.pos.x, pose.pos.y, pose.pos.z)
       hullQuaternion.set(pose.quat.x, pose.quat.y, pose.quat.z, pose.quat.w)
       hullWorldMatrix.compose(hullPosition, hullQuaternion, ONE)
+      // The waterline wash follows the interpolated hull, even with shadow maps disabled.
+      const e = hullWorldMatrix.elements
+      const forwardLength = Math.max(Math.hypot(e[8], e[10]), 0.001)
+      oceanMat.uniforms.uHullPose.value.set(
+        hullPosition.x,
+        hullPosition.z,
+        e[8] / forwardLength,
+        e[10] / forwardLength,
+      )
+      oceanMat.uniforms.uSpeed.value = tickWorld.getTelemetry().speedMs
       shipRoot.position.copy(hullPosition)
       shipRoot.quaternion.copy(hullQuaternion)
 
@@ -1193,21 +1370,87 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
       updateBuoys(tickWorld, alpha)
       updateShipPresentation(tickWorld, frameDt)
 
+      // Sync target props, derelict hulk sink state, and pooled cannon VFX / aiming band.
+      const simTargets = tickWorld.gunnery.targets
+      let hulkDestroyed = false
+      for (let i = 0; i < targetVisualStates.length && i < simTargets.length; i++) {
+        const dst = targetVisualStates[i]
+        const src = simTargets[i]
+        if (dst === undefined || src === undefined) continue
+        dst.hp = src.hp
+        dst.maxHp = src.spec.maxHp
+        dst.hitFlashTicks = src.hitFlashTicks
+        dst.destroyed = src.destroyed
+        if (src.spec.id === 'target-hulk' && src.destroyed) hulkDestroyed = true
+      }
+      const visualDt = paused ? 0 : frameDt
+      targetMeshes.sync(
+        targetVisualStates,
+        tickWorld.sim.waveParams,
+        tickWorld.sim.elapsed,
+        visualDt,
+      )
+      if (hulkDestroyed) {
+        hulkSinkAge = Math.min(2.2, hulkSinkAge + visualDt)
+        const s = smoothstep(0, 2.2, hulkSinkAge)
+        hulkRoot.position.y = scenario.hulk.pos.y - s * 2.2
+        hulkRoot.rotation.z = 0.17 + s * 0.48
+        hulkRoot.rotation.x = s * 0.18
+      }
+
       if (gizmosVisible) {
         gizmos.update(hullWorldMatrix, config, tickWorld.sim.probes, tickWorld.getTelemetry())
       }
 
-      updateCamera(frameDt, orbitActive, paused)
+      const port = options.voyage.docked
+      if (port) {
+        // Frame the village over the moored hull, leaving room for the arrival note.
+        const sign = port.heading === 90 ? 1 : -1
+        const portrait = camera.aspect <= 1
+        const short = window.innerHeight < 700
+        const back = portrait
+          ? Math.max(48, length * 2.85) * (short ? 1.1 : 1)
+          : Math.max(38, length * 2.2)
+        camera.up.set(0, 1, 0)
+        camera.fov = portrait ? 54 : 50
+        camera.position.set(
+          port.x + sign * back * 0.91,
+          portrait ? 15 : 13,
+          port.z + sign * back * 0.42,
+        )
+        camera.lookAt(port.x - sign * 15, portrait ? 0.5 : 4, port.z - sign * 6.4)
+        const w = camera.aspect * 1000
+        camera.setViewOffset(
+          w,
+          1000,
+          portrait ? 0 : w * (short ? 0.24 : 0.19),
+          portrait ? (short ? 200 : 145) : 0,
+          w,
+          1000,
+        )
+      } else updateCamera(frameDt, orbitActive, paused)
       updateSun()
       updateSky()
+
+      // After the camera: billboards and back-to-front smoke sorting read this frame's camera.
+      cannonFx.sync(
+        alpha,
+        tickWorld.gunnery.balls,
+        activeAimPreview,
+        tickWorld.sim.waveParams,
+        tickWorld.sim.elapsed,
+        camera,
+      )
     },
 
     advanceEffects(tickWorld, dt) {
       lastWorld = tickWorld
       const simTime = wrapTime(tickWorld.sim.elapsed)
       oceanMat.uniforms.uTime.value = simTime
-      sailMaterial.uniforms.uTime.value = simTime
-      for (const material of headsailMaterials) material.uniforms.uTime.value = simTime
+      // Sample the same cloud cover as the deck and sky.
+      const storm = tickWorld.sim.weather.local.cloud
+      cannonFx.setStorm(storm)
+      for (const material of allSails) material.uniforms.uTime.value = simTime
       pennantMaterial.uniforms.uTime.value = simTime
 
       const telemetry = tickWorld.getTelemetry()
@@ -1237,6 +1480,13 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
       wakeMaterial.uniforms.uArcNow.value = wakeFx.arcNow
 
       sweepOars.advance(telemetry, config, dt)
+      cannonFx.consumeEvents(
+        tickWorld.gunnery.lastEvents,
+        tickWorld.sim.waveParams,
+        tickWorld.sim.elapsed,
+        tickWorld.sim.hull.vel,
+      )
+      cannonFx.advance(dt, telemetry.trueWindTo, tickWorld.gunnery.balls)
     },
 
     setPlankShading(enabled) {
@@ -1257,7 +1507,26 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
 
     getCameraPreset: () => rig.getPreset(),
 
+    getOrbitYaw: () => rig.getOrbitYaw(),
+
+    setBroadsideSide(side) {
+      rig.setBroadsideSide(side)
+    },
+
+    setAimFocus(aiming, side) {
+      rig.setAimFocus(aiming, side)
+    },
+
+    addCameraShake(amount) {
+      rig.addShake(amount)
+    },
+
+    setAimPreview(preview) {
+      activeAimPreview = preview
+    },
+
     snapCamera(tickWorld) {
+      if (camera.view?.enabled) camera.clearViewOffset()
       lastWorld = tickWorld
       const pose = tickWorld.getHullRenderPose(1)
       hullPosition.set(pose.pos.x, pose.pos.y, pose.pos.z)
@@ -1278,7 +1547,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
       rig.resize(width, height)
       if (nextPixelRatio !== undefined && Number.isFinite(nextPixelRatio) && nextPixelRatio > 0) {
         pixelRatio = clampPixelRatio(nextPixelRatio)
-        for (const ink of inkHandles) ink.uniforms.outlinePx.value = 2 * pixelRatio
+        for (const ink of inkHandles) ink.uniforms.outlinePx.value = 1.24 * pixelRatio
       }
     },
 
@@ -1286,6 +1555,8 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions = {}):
       scene.clear()
       for (const mesh of oarInstanceMeshes) mesh.dispose()
       sweepOars.dispose()
+      cannonFx.dispose()
+      targetMeshes.dispose()
       scope.dispose()
     },
   }
@@ -1302,14 +1573,7 @@ function buildRiggingGeometry(segments: readonly RigSegment[]): BufferGeometry |
     direction.subVectors(segment.b, segment.a)
     const segmentLength = direction.length()
     if (segmentLength < 0.01) continue
-    const geometry = new CylinderGeometry(
-      segment.radius,
-      segment.radius,
-      segmentLength,
-      5,
-      1,
-      false,
-    )
+    const geometry = new CylinderGeometry(segment.radius, segment.radius, segmentLength, 5, 1, true)
     direction.multiplyScalar(1 / segmentLength)
     midpoint.copy(segment.a).add(segment.b).multiplyScalar(0.5)
     quaternion.setFromUnitVectors(UP, direction)

@@ -1,64 +1,7 @@
-// Port of games/helm-lab/shaders/ocean.gdshader to Three.js r187 TSL.
-//
-// Helm Lab open-sea surface, drawn as a print-like cel sea rather than a photographic one.
-//
-// Six Gerstner waves are pushed in from `sim/waves.ts` through `applyWavePayload()`; this
-// material owns no wave constants of its own, so the CPU buoyancy sample and the visible crest a
-// hull sits in always agree. `uGridOrigin` is the world XZ origin of the snapped ocean patch, so
-// `xz0 = uGridOrigin + positionLocal.xz` is a stable world-space wave parameter: moving the patch
-// with the ship never makes the surface "swim", because the phase follows the world lattice.
-//
-// The mesh is a seven-level nested clipmap (see `world/ocean-surface.ts`): 1.25 m cells under the
-// hull out to 80 m cells at the 1280 m edge. `uFadeStart`..`uFadeEnd` flatten the displacement
-// over the last stretched cells, and the horizon blend below turns everything past ~312 m into
-// the fog colour, so the far rings are a flat haze-toned sea rather than a visible rim. Both
-// stages take that far-field path as a real `If`: the vertex skips all six Gerstner rows where
-// `dispFade` is zero, and the fragment skips the chop, the detail waves, the island seabed and
-// the foam/glitter past 320 m, where the surface is one flat haze tone. Ocean uses no `fwidth()`,
-// so the non-uniform branches are WGSL- and GLSL-safe.
-//
-// Cel treatment (Prism Toon informed): the fragment stage quantises the sea into a hard ramp of
-// shadow / marine / teal / pale-teal bands from the wave normal and crest height, then quantises
-// the Fresnel sky mix into steps of its own. Whitecaps, surf rings and the wake all read as flat
-// white shapes with a dark navy ink stroke around their edge (the toon rim, not a texture). Every
-// cluster fades with distance so the open sea flattens into the fog instead of speckling: the far
-// rings are deliberately a calm, single-toned band under the islands and the horizon.
-//
-// Waves 0..2 are the long swells: their displacement AND their analytical partial sums are
-// accumulated in the vertex stage, so the fragment stage does not redo the expensive sin/cos for
-// them. Waves 3..5 are short chop: the vertex displaces them, and the fragment rebuilds their
-// normal analytically from `vWorldXz` so the short wavelengths get crisp band edges without the
-// coarse vertex grid aliasing them. Three even shorter detail waves (`uD0`..`uD2`) are
-// fragment-only slope perturbations: Q = 0, so they glitter in the sun lane without tilting the
-// cel band normal. Detail tilt is distance-damped so it cannot shimmer on the far cells.
-//
-// Every clock in here is a uniform: the file must not contain a numeric literal multiplying
-// `uTime`, because the sim wraps the clock every WAVE_LOOP_PERIOD and the frequencies have to
-// stay integer harmonics of TAU / 120 s (mottle = harmonic 2, foam = harmonic 21, the surf clock
-// is wave 0's own harmonic 23).
-//
-// Water has no usable screen/depth texture on WebGL2, so the water light transport is all
-// analytic ALU: a true Schlick Fresnel against an analytic horizon/zenith sky (plus a warm
-// sun-azimuth band), a toon SSS rim on the crests, Gerstner-Jacobian whitecaps shaped by one
-// low-frequency noise sample, and sun glitter routed through the emissive channel rather than a
-// second specular lobe. Whitecaps are a crest/steepness mask, never a depth intersection.
-//
-// Lighting is `MeshToonNodeMaterial` with a custom, un-darkened Lambert model. Three's
-// DirectionalLight hands the shader radiance (`color * intensity`), not Godot's pi-scaled
-// LIGHT_COLOR, so `lightColor * ndl * albedo` is exactly `ocean.gdshader`'s sunlit water (the
-// same convention as `CelLightingModel`). The sea owns its own hard colour ramp, so the toon
-// gradient map is unused; the material normal is the fragment-computed band normal.
-//
-// Coastal shoals are analytic too: the seabed function mirrors `sim/seabed.ts` from the six
-// packed islands (bent coastlines included) plus one shoal, and feeds the Beer-Lambert turquoise
-// tint and the swell-locked surf rings. The turquoise apron is posted in three hard depth steps
-// so a bar reads like a chart contour before the depth alarm does. Open ocean leaves both counts
-// at zero, so the whole block costs one comparison.
-//
-// Colour: Three.js works in linear-sRGB natively, so `new Color('#hex')` is already the linear
-// value `lab_color.gdshaderinc` had to precompute on the CPU. There is no `lab_engine_inverse()`
-// round trip and no `u_colors_are_linear` branch: the material writes linear colour and the
-// renderer owns the output transform.
+// Six simulated Gerstner waves feed a nested clipmap. Their displacement stays identical to
+// buoyancy. Two scales of tileable wavelets perturb the reflected light, foam and shoals only.
+// The normal, depth, crest compression and the ribbon of wash around the hull are analytic.
+// Texture reads precede the non-uniform distance branch to keep derivatives valid on WebGPU.
 
 import {
   abs,
@@ -71,8 +14,6 @@ import {
   dot,
   Fn,
   float,
-  floor,
-  fract,
   If,
   length,
   max,
@@ -87,8 +28,8 @@ import {
   select,
   sin,
   smoothstep,
-  step,
   struct,
+  texture,
   transformNormalToView,
   uniform,
   varying,
@@ -98,6 +39,7 @@ import {
 } from 'three/tsl'
 import {
   Color,
+  type DataTexture,
   type LightingContext,
   LightingModel,
   type LightingModelDirectInput,
@@ -109,8 +51,9 @@ import {
   Vector4,
 } from 'three/webgpu'
 import type { IslandSpec, ShoalSpec } from '../sim/types.ts'
-import type { WaveShaderPayload } from '../sim/waves.ts'
-import { applyLinearDepthFog, createFogUniforms, FOG_COLOR_HEX, FOG_LIGHT_ENERGY } from './fog.ts'
+import { WAVE_LOOP_PERIOD, type WaveShaderPayload } from '../sim/waves.ts'
+import type { Atmosphere } from './atmosphere.ts'
+import { createSurfaceFog, FOG_COLOR_HEX, FOG_LIGHT_ENERGY } from './fog.ts'
 
 // --- Constants shared with the Godot material ------------------------------------------------
 
@@ -129,16 +72,16 @@ const ISLE_SLOTS = 6
 const SUN_DIR = new Vector3(0.7098, 0.4664, 0.5272)
 
 /** Cel sea stops (`ocean_surface.gd`): shadow, deep marine, teal, pale sun-facing crest. */
-const SHADOW_COLOR = '#06294a'
-const DEEP_COLOR = '#0a4a72'
-const SHALLOW_COLOR = '#1396a8'
-const HIGHLIGHT_COLOR = '#78dfe0'
+const SHADOW_COLOR = '#063069'
+const DEEP_COLOR = '#065998'
+const SHALLOW_COLOR = '#00b4b7'
+const HIGHLIGHT_COLOR = '#72ffe6'
 /** Whitecap body (`#eefaff`). */
 const FOAM_COLOR = '#eefaff'
 /** Navy ink stroke around every foam shape (`#041a2e`). */
 const INK_COLOR = '#041a2e'
-/** Beer-Lambert reef turquoise (`ocean_surface.gd` `TURQUOISE_COLOR`, `#18c8c4`). */
-const TURQUOISE_COLOR = '#18c8c4'
+/** Beer-Lambert reef turquoise (`ocean_surface.gd` `TURQUOISE_COLOR`, `#13e3c8`). */
+const TURQUOISE_COLOR = '#13e3c8'
 /**
  * Horizon stop for the analytic sky and the far-field sea. It is the scene fog colour at Godot's
  * `fog_light_energy` (0.78), exactly what `fog.ts` hands every other Helm Lab surface, so the
@@ -146,7 +89,7 @@ const TURQUOISE_COLOR = '#18c8c4'
  */
 const HORIZON_COLOR = FOG_COLOR_HEX
 /** Analytic sky zenith stop. */
-const ZENITH_COLOR = '#2e70b8'
+const ZENITH_COLOR = '#288ad2'
 /** Sun tint for the horizon lane and glitter. */
 const SUN_COLOR = '#fff1d4'
 
@@ -308,27 +251,12 @@ function scaleSums(s: SwellSums, k: FloatNode): SwellSums {
   }
 }
 
-/** Cheap texture-free value hash for the whitecap breakup. */
-function hash21(p: Vec2Node): FloatNode {
-  const q = fract(p.mul(vec2(123.34, 456.21)))
-  const summed = q.add(dot(q, q.add(45.32)))
-  return fract(summed.x.mul(summed.y))
-}
-
-/** One-octave value noise in the same shape as the Godot `vnoise()`. */
-function vnoise(p: Vec2Node): FloatNode {
-  const i = floor(p)
-  const f = fract(p)
-  const u = f.mul(f).mul(float(3).sub(f.mul(2)))
-  const a = hash21(i)
-  const b = hash21(i.add(vec2(1, 0)))
-  const c = hash21(i.add(vec2(0, 1)))
-  const d = hash21(i.add(vec2(1, 1)))
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y)
-}
-
 /** Reactive uniforms of the ocean material. */
 export interface OceanUniforms {
+  /** Interpolated ship centre and aft axis in XZ, half-beam/length, and speed in m/s. */
+  uHullPose: Vec4Uniform
+  uHullSize: Vec2Uniform
+  uSpeed: FloatUniform
   /** Wrapped 120 s sim clock. */
   uTime: FloatUniform
   /** World XZ origin of the snapped ocean patch. */
@@ -442,7 +370,10 @@ export interface OceanMaterial {
  * to the model through `normalNode`, so the ramp, the Fresnel and the scene lights all agree.
  * Sun and hemisphere light only supply `lightColor * albedo`, exactly Godot's sorted water.
  */
-export function createOceanMaterial(): OceanMaterial {
+export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): OceanMaterial {
+  const uHullPose = uniform(new Vector4(0, 0, 0, 1))
+  const uHullSize = uniform(new Vector2(1.8, 5.5))
+  const uSpeed = uniform(0)
   const uTime = uniform(0)
   const uGridOrigin = uniform(new Vector2(0, 0))
   const uW0A = uniform(new Vector4(0.860162, 0.510021, 0.147837, 1.204277))
@@ -645,12 +576,21 @@ export function createOceanMaterial(): OceanMaterial {
 
   // Real branch (Godot O1 + O7): past ~320 m the sea is one flat haze tone. `Fn` defers the whole
   // long path into the fragment stage, where `If` skips the three fragment chop waves, the three
-  // detail waves, the six island `atan` seams, the value noise, and the Fresnel/SSS/glitter ALU.
+  // detail waves, the six island `atan` seams and the Fresnel/SSS/glitter ALU.
   // `ocean.ts` calls no `fwidth()`, so this non-uniform branch is WGSL- and GLSL-safe.
   const computeSurface = Fn(() => {
     const colorOut = vec3(0).toVar('oceanColor')
     const normalOut = vec3(0, 1, 0).toVar('oceanNormal')
     const emissiveOut = vec3(0).toVar('oceanEmissive')
+
+    const phase = uTime.div(WAVE_LOOP_PERIOD)
+    // Both drifts make an integer number of turns before the wave clock wraps.
+    const uv = vWorldXz.mul(0.056).add(vec2(sin(uMottleOmega.mul(uTime)), vWaveY).mul(0.042))
+    const chop = texture(ripples, uv.sub(phase.mul(vec2(6, 2)))).toVar()
+    const grain = texture(
+      ripples,
+      vWorldXz.yx.mul(vec2(0.23, -0.17)).add(phase.mul(vec2(5, -8))),
+    ).toVar()
 
     If(edgeDist.lessThan(320), () => {
       // Rebuild waves 3..5 here so their short wavelengths get crisp normals. The long-swell
@@ -681,7 +621,7 @@ export function createOceanMaterial(): OceanMaterial {
 
       // Detail waves: pure slope tilt (Q = 0), damped where the vertex displacement faded and damped
       // again with distance so the near-field facets do not sparkle at the horizon.
-      const detailGain = mix(0.35, 1, vDispFade).mul(mix(0.25, 1, detailFade))
+      const detailGain = mix(0.29, 1, vDispFade).mul(mix(0.25, 1, detailFade))
       const theta0 = uD0.z.mul(dot(uD0.xy, vWorldXz)).sub(uDetailOmega.x.mul(uTime))
       const c0 = uD0.w.mul(cos(theta0)).mul(detailGain)
       cx = cx.add(c0.mul(uD0.x))
@@ -695,68 +635,49 @@ export function createOceanMaterial(): OceanMaterial {
       cx = cx.add(c2.mul(uD2.x))
       cz = cz.add(c2.mul(uD2.y))
 
-      const tx = vec3(float(1).sub(sxx), cx, sxz.negate())
-      const tz = vec3(sxz.negate(), cz, float(1).sub(szz))
-      // cross(tz, tx) is +Y for a flat surface, so the normal cannot come out inverted.
+      const slopes = chop.rg.sub(0.5).mul(0.27).add(grain.gr.sub(0.5).mul(0.17)).mul(detailGain)
+      const tx = vec3(float(1).sub(sxx), cx.add(slopes.x), sxz.negate())
+      const tz = vec3(sxz.negate(), cz.add(slopes.y), float(1).sub(szz))
       const worldN = cross(tz, tx).normalize()
-
-      // World-space eye vector, surface -> camera.
       const worldE = cameraPosition.sub(positionWorld).normalize()
+      const ndote = clamp(dot(worldN, worldE), 0, 1)
+      const fresnel = float(0.025).add(pow(float(1).sub(ndote), 4).mul(0.975))
 
-      // True Schlick Fresnel: 2% head-on, total at grazing incidence, so the horizon silvers up.
-      // Measured against the six-wave body as well so the stepped contours stay swell-scale.
-      const ndote = clamp(dot(bandN, worldE), 0, 1)
-      const fresnel = float(0.02).add(pow(float(1).sub(ndote), 5).mul(0.98))
-
-      // --- Cel water ramp ---------------------------------------------------------------------
-      // `facing` removes the sun's resting elevation so a FLAT sea sits mid-ramp and the small
-      // Gerstner slopes alone drive the band edges. Crest height then biases the ramp, so a trough
-      // reads cold and a crest catches the pale teal; the slow mottle only bends the contour.
-      const facing = clamp(float(0.5).add(dot(bandN, uSunDir).sub(uSunDir.y).mul(3.2)), 0, 1)
-      const height = clamp(float(0.5).add(vWaveY.mul(0.6)), 0, 1)
-      const mottle = float(0.5).add(
-        float(0.5).mul(
-          sin(vWorldXz.x.mul(0.21).add(vWorldXz.y.mul(0.17)).add(uTime.mul(uMottleOmega))),
-        ),
+      // A broad wash of displaced colour under narrower facets. The two scales of reflection
+      // break up the swell without erasing the shape of the six underlying waves.
+      const facing = dot(bandN, uSunDir).sub(uSunDir.y)
+      const fleck = dot(worldN, uSunDir).sub(uSunDir.y)
+      const tone = clamp(
+        float(0.45)
+          .add(facing.mul(0.86))
+          .add(fleck.mul(0.48))
+          .add(vWaveY.mul(0.29))
+          .add(chop.a.sub(0.5).mul(0.22)),
+        0,
+        1,
       )
-      const tone = clamp(facing.mul(0.6).add(height.mul(0.4)).add(mottle.sub(0.5).mul(0.08)), 0, 1)
-      // Three AND A HALF: `floor(x * 3.5) / 3.0` posts 0, 1/3, 2/3 and 1, the same hard ramp shape
-      // Prism Toon's `floor(ndotv * 3.5) / 3.0` material uses.
-      const band = floor(tone.mul(3.5).add(0.001)).div(3)
-      let base: Vec3Node = mix(uShadow, uDeep, step(0.3, band))
-      base = mix(base, uShallow, step(0.63, band))
-      base = mix(base, uHighlight, step(0.96, band))
+      const shade = mix(uShadow, uDeep, smoothstep(0.04, 0.51, tone))
+      const cyan = smoothstep(0.32, 0.88, tone)
+        .mul(0.75)
+        .add(smoothstep(0.54, 0.59, tone).mul(0.16))
+      const crest = smoothstep(0.76, 1, tone)
+      let base = mix(mix(shade, uShallow, cyan), uHighlight, crest.mul(0.54))
+      const storm = smoothstep(0.55, 1.18, uFoamGate)
+      base = mix(mix(uDeep, uShallow, 0.16), base, bandFade)
+      base = mix(base, uShadow, storm.mul(0.58))
 
-      // A heavier sea is colder: the whitecap gate doubles as the storm weight, so a squall pulls the
-      // whole ramp one step toward the cool shadow instead of only adding foam.
-      const storm = smoothstep(0.75, 1.25, uFoamGate)
-      base = mix(base, uShadow, storm.mul(0.22))
-      // Far water flattens to one marine tone before the fog band takes over.
-      const farFlat = mix(mix(uDeep, uShallow, 0.35), uShadow, storm.mul(0.22))
-      base = mix(farFlat, base, bandFade)
-
-      // Analytic sky reflection in hard steps too: horizon -> zenith is three flat values, with a
-      // warm band on the sun's azimuth so the reflected light still has a compass direction. The sky
-      // band uses the wave-body normal (clean contours); only the glitter below uses the
-      // detail-tilted normal, so sparkle never repaints the cel bands.
-      const reflBand = reflect(worldE.negate(), bandN)
-      const skyT = clamp(max(reflBand.y, 0), 0, 1)
-      const skyStep = floor(pow(skyT, 0.55).mul(3).add(0.001)).div(3)
-      let skyRefl: Vec3Node = mix(uHorizon, uZenith, skyStep)
-      const reflFlat = vec3(reflBand.x, 0, reflBand.z).add(vec3(0.0001)).normalize()
-      const sunFlat = vec3(uSunDir.x, 0, uSunDir.z).normalize()
-      const sunLane = smoothstep(0.55, 0.62, dot(reflFlat, sunFlat))
-      skyRefl = skyRefl.add(uSun.mul(sunLane).mul(float(1).sub(skyT)).mul(0.16))
-      const fresnelBand = floor(clamp(fresnel.mul(1.6), 0, 1).mul(3).add(0.001)).div(3)
-      let water: Vec3Node = mix(base, skyRefl, fresnelBand.mul(0.85))
-
-      // Toon crest rim instead of a soft SSS gradient: only the thin high water that faces the eye
-      // away from the light gets a pale teal cap. Distance-faded so it cannot sparkle far out.
-      const lTilt = uSunDir.add(bandN.mul(0.4)).normalize()
-      const sssHi = step(0.6, max(dot(worldE, lTilt.negate()), 0))
-        .mul(step(0.15, vWaveY))
-        .mul(float(1).sub(fresnel))
-      water = mix(water, uHighlight, sssHi.mul(0.3).mul(bandFade))
+      const refl = reflect(worldE.negate(), worldN)
+      const skyT = clamp(refl.y.mul(1.72), 0, 1)
+      const skyRefl = mix(uHorizon, uZenith, smoothstep(0.01, 0.86, skyT))
+      const silver = smoothstep(0.63, 0.8, fresnel).mul(0.18)
+      let water = mix(
+        base,
+        skyRefl,
+        fresnel
+          .mul(0.68)
+          .add(silver)
+          .mul(mix(1, 0.56, storm)),
+      )
 
       // --- Coastal seabed ---------------------------------------------------------------------
       // The same depth `sim/seabed.ts` hands the grounding tier, so the turquoise apron ends exactly
@@ -770,29 +691,52 @@ export function createOceanMaterial(): OceanMaterial {
         float(1).sub(smoothstep(0.5, 14, seabedDepth)),
         0,
       )
-      // Post the apron in three hard depth steps: each contour is a chart ring a sailor can read, and
-      // the innermost step turns sand-pale so a bar crest is visible before the alarm.
-      const tintBand = floor(clamp(shallowTint, 0, 1).mul(3).add(0.5)).div(3)
-      water = mix(water, uTurquoise, tintBand.mul(0.78))
-      // Sand bleed at the very crest: a little foam-white under the turquoise, not a texture.
-      water = mix(water, uFoam, smoothstep(0.92, 1, shallowTint).mul(0.2))
+      const caustics = chop.b.mul(0.8).add(grain.b.mul(0.2))
+      water = mix(water, uTurquoise, shallowTint.mul(0.74))
+      water = mix(water, uFoam, shallowTint.mul(shallowTint).mul(caustics.mul(0.48).add(0.15)))
 
-      // --- Whitecaps, surf and ink ------------------------------------------------------------
-      // One low-frequency noise sample shapes whole foam patches; the old two-octave grain read as
-      // noise at the normal chase distance and moired on the far cells. The Jacobian warps the domain
-      // so the patches follow compressed crests instead of sliding over them.
-      const drift = vec2(cos(uFoamOmega.mul(uTime)), sin(uFoamOmega.mul(uTime))).mul(0.35)
-      const fp = vWorldXz
-        .mul(0.22)
-        .add(drift.mul(0.6))
-        .add(vec2(jacobian.mul(0.5), jacobian.mul(0.25)))
-      const breakup = vnoise(fp)
+      const reefColor = water.toVar()
+      // Small schools seen through the translucent colour of the reef. Use
+      // world positions and actual depth so the silhouettes stay submerged.
+      If(seabedDepth.lessThan(10).and(edgeDist.lessThan(60)), () => {
+        const swim = air.clock.mul(0.84)
+        const shoalUV = vWorldXz.add(vec2(swim, swim.mul(0.45).sin().mul(1.3)))
+        const group = shoalUV.div(vec2(12, 8))
+        const shoalHash = sin(dot(group.floor(), vec2(13.71, 37.27)))
+          .mul(723.345)
+          .fract()
+        const flock = smoothstep(0.14, 0.36, group.fract().sub(0.5).length())
+          .oneMinus()
+          .mul(smoothstep(0.36, 0.5, shoalHash))
+        const tile = shoalUV.div(vec2(1.32, 0.84))
+        const id = sin(dot(tile.floor(), vec2(47.39, 17.72))).mul(141.5)
+        const fishUV = tile
+          .fract()
+          .sub(0.5)
+          .add(vec2(id.fract().sub(0.5).mul(0.35), id.sin().mul(0.21)))
+        const fx = fishUV.x,
+          fy = fishUV.y.add(
+            sin(id.add(swim.mul(9)))
+              .mul(fx)
+              .mul(0.24),
+          )
+        const fish = smoothstep(0.86, 1.16, vec2(fx.mul(5.6), fy.mul(11)).length()).oneMinus()
+        const tail = smoothstep(0.09, 0.13, fx.sub(0.25).abs().add(fy.abs().mul(0.88))).oneMinus()
+        const shoal = flock
+          .mul(max(fish, tail))
+          .mul(smoothstep(1, 2, seabedDepth))
+          .mul(smoothstep(6, 10, seabedDepth).oneMinus())
+          .mul(smoothstep(32, 60, edgeDist).oneMinus())
+        reefColor.assign(mix(reefColor, reefColor.mul(vec3(0.1, 0.36, 0.5)), shoal.mul(0.7)))
+      })
+      water = reefColor
+      const breakup = chop.a.mul(0.57).add(grain.a.mul(0.43))
+      const fizz = breakup.add(grain.b.mul(0.35))
       const crestField = float(1)
-        .sub(smoothstep(0.1, 0.55, jacobian))
-        .mul(smoothstep(0.2, 0.62, vWaveY))
-        .mul(uFoamGate)
-        .mul(float(0.35).add(breakup.mul(0.95)))
-
+        .sub(smoothstep(0.46, 0.91, jacobian))
+        .mul(smoothstep(0.18, 0.62, vWaveY))
+        .mul(uFoamGate.mul(0.69).add(0.39))
+        .mul(fizz.add(0.25))
       // Swell-locked surf rings: crests of harmonic 23 run up every island shore at the swell's own
       // 5.22 s period (`k * d_shore - omega * u_time`, k and omega straight from wave 0), so they
       // wrap with the ocean clock and never snap at the loop seam. `shoreR` is a clamp, not a bare
@@ -802,7 +746,7 @@ export function createOceanMaterial(): OceanMaterial {
       const surfBand = float(1)
         .sub(smoothstep(0, 12, shoreR))
         .mul(smoothstep(-3, 0, seabedShore))
-      const surfPhase = uSurfK.mul(shoreR).sub(uSurfOmega.mul(uTime))
+      const surfPhase = uSurfK.mul(shoreR).mul(3).add(uSurfOmega.mul(uTime)).add(fizz.mul(1.9))
       const surfPulse = smoothstep(0.3, 0.55, sin(surfPhase))
       const innerRing = float(1).sub(smoothstep(0, 2.4, shoreR))
       const surfRaw = surfPulse
@@ -812,47 +756,94 @@ export function createOceanMaterial(): OceanMaterial {
         .mul(float(0.75).add(breakup.mul(0.35)))
       const surfField = select(shallowTint.greaterThan(0), surfRaw, 0)
 
-      // Crest foam and surf feed one foam field, so both get the same flat body and the same ink
-      // stroke. `shallowTint` lifts crest foam a little (Green's law stand-up) without touching the
-      // vertex displacement.
-      const foamField = max(crestField.mul(mix(1, 1.15, shallowTint)), surfField)
-      const foamBody = smoothstep(0.5, 0.58, foamField)
-      const foamHalo = smoothstep(0.42, 0.46, foamField).mul(float(1).sub(foamBody))
-      water = mix(water, uInk, foamHalo.mul(0.55).mul(bandFade))
-      water = mix(water, uFoam, foamBody.mul(0.95))
-      const foam = clamp(foamBody, 0, 1)
-
-      // Fade the outer water into the fog band so the clipmap rim never shows: past ~312 m the
-      // surface is a flat haze-toned plane out to the 1280 m mesh edge. 190 -> 312 m matches the
-      // scene fog density.
-      const horizon = smoothstep(190, 312, edgeDist)
+      // The boat casts a cool, soft contact shadow even at mobile shadow quality. Make
+      // the bow narrower than the transom and spread the white collar as the boat accelerates.
+      const delta = positionWorld.xz.sub(uHullPose.xy)
+      const along = dot(delta, uHullPose.zw).div(uHullSize.y)
+      const across = abs(delta.x.mul(uHullPose.w).sub(delta.y.mul(uHullPose.z))).div(uHullSize.x)
+      const hull = max(
+        abs(along),
+        across.add(along.mul(along).mul(mix(0.84, 0.29, smoothstep(-1, 0.4, along)))),
+      )
+      const shadow = float(1).sub(smoothstep(0.64, 1.53, hull.add(slopes.x)))
+      water = mix(water, uInk, shadow.mul(0.59))
+      const wash = float(1)
+        .sub(smoothstep(0.74, 1.21, hull.sub(fizz.mul(0.31))))
+        .mul(mix(0.1, 0.66, smoothstep(0.25, 5, uSpeed)))
+        .mul(fizz.mul(1.44).add(0.16))
+      const foamField = max(max(crestField, surfField), wash)
+      const foam = smoothstep(0.42, 0.66, foamField.add(fizz.sub(0.5).mul(0.31)))
+      water = mix(water, uHighlight, smoothstep(0.16, 0.46, foamField).mul(0.48))
+      water = mix(water, uFoam, foam)
+      const horizon = smoothstep(114, 312, edgeDist)
       const shadedRaw = mix(water, uHorizon, horizon)
-      const foamHorizon = clamp(foam.mul(float(1).sub(horizon)), 0, 1)
 
-      // Dedicated sun glitter through the emissive channel: a hard-edged sun lane plus a small soft
-      // core, so the cel sea still gets one hot graphic sparkle instead of a photographic specular
-      // smear. This is the only term the fragment detail waves tilt.
-      const distGlitter = float(1).sub(smoothstep(120, 300, edgeDist))
-      const refl = reflect(worldE.negate(), worldN)
-      const sunAlign = dot(refl, uSunDir)
-      const glint = smoothstep(0.98, 0.988, sunAlign)
-      const glintSoft = pow(max(sunAlign, 0), 360).mul(0.35)
-      const glitter = glint
+      // White flecks in the sky reflection plus a tighter warm path under the sun.
+      const sunAlign = clamp(dot(refl, uSunDir), 0, 1)
+      const shine = smoothstep(0.988, 0.998, sunAlign).add(pow(sunAlign, 72).mul(0.27))
+      const glitter = smoothstep(0.74, 0.89, grain.a.mul(0.7).add(chop.a.mul(0.3)))
+        .mul(smoothstep(0.03, 0.22, fleck))
         .mul(0.85)
-        .add(glintSoft)
-        .mul(float(1).sub(foamHorizon))
-        .mul(distGlitter)
-        .mul(smoothstep(0.04, 0.2, fresnel))
-        .mul(mix(0.35, 1, bandFade))
-      const emissive = uSun.mul(glitter).mul(2.2)
+      const emissive = uSun
+        .mul(shine.mul(1.25).add(glitter))
+        .mul(bandFade)
+        .mul(float(1).sub(foam))
+        .mul(float(1).sub(storm.mul(0.78)))
 
-      colorOut.assign(shadedRaw)
+      const weather = air.at(vWorldXz)
+      const patch = weather.a.mul(smoothstep(0.09, 0.88, grain.b.add(chop.a).mul(0.63)))
+      const cloudDim = weather.r.mul(0.44).add(patch.mul(0.23)).mul(horizon.oneMinus())
+      const cool = mix(shadedRaw, shadedRaw.mul(vec3(0.26, 0.42, 0.56)), cloudDim)
+      const nightSea = mix(
+        cool,
+        cool.mul(vec3(0.28, 0.53, 0.72)),
+        air.night.mul(horizon.oneMinus()),
+      )
+      const day = mix(
+        nightSea,
+        nightSea.mul(vec3(0.62, 0.75, 1.16)),
+        air.sunset.mul(smoothstep(10, 60, edgeDist)).mul(horizon.oneMinus()),
+      )
+      const curtain = smoothstep(18, 118, edgeDist).mul(
+        weather.g.mul(0.54).add(weather.b.mul(0.37)),
+      )
+      colorOut.assign(mix(day, uHorizon, curtain))
+      If(weather.g.greaterThan(0.01).and(edgeDist.lessThan(49)), () => {
+        const ringUV = vWorldXz.mul(0.85).add(chop.rb.mul(0.067))
+        const cell = ringUV.floor()
+        const key = cell.dot(vec2(17.819, 62.39))
+        const rate = sin(key.mul(0.375)).mul(0.39).add(1.89)
+        const age = air.clock.mul(rate).add(sin(key.mul(0.28)).mul(244.612))
+        const h = key.add(age.floor().mul(4.16))
+        const shift = sin(vec2(h, h.add(1.95)))
+          .mul(1047.71)
+          .fract()
+          .sub(0.5)
+          .mul(0.52)
+        const rad = length(ringUV.fract().sub(0.5).sub(shift))
+        const pulse = age.fract()
+        const ring = smoothstep(0.018, 0.049, abs(rad.sub(pulse.mul(0.244))))
+          .oneMinus()
+          .mul(pulse.oneMinus())
+        const crest = smoothstep(0.024, 0.063, rad)
+          .oneMinus()
+          .mul(smoothstep(0.11, 0.32, pulse).oneMinus())
+        const marks = ring
+          .mul(0.19)
+          .add(crest.mul(0.61))
+          .mul(float(1).sub(smoothstep(18, 49, edgeDist)))
+        colorOut.assign(mix(colorOut, uFoam, marks.mul(weather.g)))
+      })
       normalOut.assign(worldN)
-      emissiveOut.assign(emissive)
+      emissiveOut.assign(
+        emissive
+          .mul(weather.r.mul(-0.7).add(1))
+          .add(foam.mul(vec3(0.003, 0.18, 0.4)).mul(air.night)),
+      )
     }).Else(() => {
-      // Far field: one flat haze tone with a +Y normal and no glitter. The 190..312 m fade has
-      // already reached `uHorizon`, and `bandFade`/`detailFade`/`distGlitter` are exactly zero by
-      // 320 m, so this is the value the long path converges to with none of its ALU.
+      // Far field: one flat haze tone with a +Y normal and no glitter. The 114..312 m fade has
+      // already reached `uHorizon`, and `bandFade`/`detailFade` are exactly zero by
+      // 320 m, so this is the value the long path converges to.
       colorOut.assign(uHorizon)
     })
 
@@ -871,13 +862,7 @@ export function createOceanMaterial(): OceanMaterial {
   const lightingModel = new OceanLightingModel()
   material.setupLightingModel = (() =>
     lightingModel) as unknown as typeof material.setupLightingModel
-  // Godot's exponential fog, the same linear-depth helper and fogged light colour every other
-  // Helm Lab surface uses, so the far rings dissolve into the sky's haze without a seam.
-  const fog = createFogUniforms()
-  material.setupFog = ((_builder: NodeBuilder, outputNode: Node): Node => {
-    const out = outputNode as Node<'vec4'>
-    return vec4(applyLinearDepthFog(out.rgb as Vec3Node, fog.color, fog.density), out.a)
-  }) as typeof material.setupFog
+  material.setupFog = createSurfaceFog(air.fog)
 
   // --- Payload plumbing -------------------------------------------------------------------
   const applyWavePayload = (payload: WaveShaderPayload): void => {
@@ -966,6 +951,9 @@ export function createOceanMaterial(): OceanMaterial {
   return {
     material,
     uniforms: {
+      uHullPose,
+      uHullSize,
+      uSpeed,
       uTime,
       uGridOrigin,
       uW0A,

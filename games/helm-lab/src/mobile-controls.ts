@@ -1,46 +1,89 @@
-// Port of games/helm-lab/helm_track.gd, sail_cluster.gd and main.gd's touch handling.
-//
-// Layout mirrors the Godot widgets: a bottom-left proportional helm track (PORT / STBD labels,
-// centre notch, cyan puck, 0.06 deadzone, pointer-indexed drag, release centres) and a
-// bottom-right five-button sail cluster with the exact 12 px gaps. The top-right chips are the
-// shared LabTouchControls actions. Every control carries `data-hh-ui`, so the empty-area look
-// drag can be GUI-first: a pointer that lands on the HUD, track or a button never orbits the
-// camera, while every other pointer does.
-
+import './helm-layouts.css'
 import { isTouchEnvironment } from '@lab/core'
+import * as art from './assets/instruments.ts'
+import { overCancel } from './drag-cancel.ts'
+import { HELM_TELEMETRY_EVENT, type HelmTelemetryFrame } from './hud.ts'
+import { attachSailControl } from './sail-control.ts'
+import { WEATHER_MODES, type WeatherMode } from './sim/weather.ts'
+import { wheelDrag } from './wheel-drag.ts'
+
+export type TouchBroadsideSide = -1 | 1
 
 export interface MobileHelmSnapshot {
-  /** Crew stamina 0..1; drives the thin bar inside ROW. */
+  /** Crew stamina 0..1. */
   stamina: number
-  /** Auto-trim state for the TRIM chip. */
+  /** Auto-trim state for the TRIM tile. */
   autoTrim: boolean
   /** Authoritative anchor latch from the sim (reconciled after a local tap settles). */
   anchor: boolean
   /** Backed canvas (B / BACK held or braced) for feedback. */
   backed: boolean
-  /** In irons: paints ROW's amber border hint while idle. */
+  /** In irons: paints the stage word amber and hints at oars. */
   irons: boolean
   /** 0 idle, 1 STEADY, 2 HARD, as echoed by the sim. */
   rowEffort: number
-  /** Crew is winded: red ROW tint and WINDED label. */
+  /** Crew is winded: red stamina bar. */
   rowWinded: boolean
+  speedKnots?: number
+  windRelDeg?: number
+  sailHoist?: number
+  sailStage?: string
+  pointOfSail?: string
+  aground?: boolean
+  heelDeg?: number
+  driftDeg?: number
+  windSpeedKnots?: number
+  presetName?: string
+  cameraPreset?: string
+  backend?: string
+  muted?: boolean
+  holdCourse?: boolean
+  holdMode?: 'off' | 'heading' | 'rudder'
+  rudderAngleRad?: number
+  ukc?: number
 }
 
 export interface MobileHelmInput {
-  /** -1 port .. +1 starboard; 0 when the track is released. */
+  /** -1 port .. +1 starboard; 0 when the track is released and the helm is not lashed. */
   helm: number
-  /** +1 hoist, -1 reef, 0 neither. */
+  /** +1 hoist, -1 reef, 0 holding, derived from the selected sail stage. */
   hoistAxis: number
+  /** Absolute sail target 0..1 (`FURL` 0, `REEF` 0.35, `FIGHT` 0.65, `FULL` 1). */
+  hoistTarget: number
   /** The latched bow anchor. */
   anchor: boolean
   /** Backed canvas held. */
   back: boolean
   /** 0 idle, 1 STEADY, 2 HARD pull. */
   rowEffort: number
-  /** A finger is steering the helm track. */
+  /** The helm is lashed (`HOLD`), so a released wheel keeps its angle. */
+  holdCourse: boolean
+  /** A finger is steering the wheel right now (or the helm is lashed). */
+  helmTouched: boolean
+  /** A finger is steering the helm wheel. */
   activeHelm: boolean
-  /** Any helm, sail or look pointer is down. */
+  /** Any helm, sail, aim or look pointer is down. */
   anyActive: boolean
+}
+
+export interface MobileGunneryAimState {
+  aiming: boolean
+  elevationDeg: number
+  screenAimDeg: number
+  side: TouchBroadsideSide
+}
+
+export interface MobileGunneryHudState {
+  side: TouchBroadsideSide
+  manualSideOverride: boolean
+  reloadProgress: number
+  aimX: number
+  aimY: number
+  awash: boolean
+  rangeM: number
+  targetLocked: boolean
+  targetsDestroyed?: number
+  targetsTotal?: number
 }
 
 export interface MobileHelmActions {
@@ -48,27 +91,51 @@ export interface MobileHelmActions {
   onToggleTrim(): void
   onCycleCamera(): void
   onCycleShip(): void
+  weatherMode?: WeatherMode
+  fixedHour?: number | null
+  onSkyChange?(mode: WeatherMode, hour: number | null): void
   onReset(): void
+  musicEnabled: () => boolean
+  onToggleMusic: () => void
+  onToggleMute?: () => void
+  onToggleHold?: () => void
+  onUiTick?: () => void
+  onAimTick?: (engaged: boolean) => void
+  onToggleSide?: () => void
+  onAimChange?: (aim: MobileGunneryAimState) => void
+  onFireBroadside?: (aim: MobileGunneryAimState) => void
 }
 
 export interface MobileHelmControls {
   readonly active: boolean
   read(dt: number): MobileHelmInput
   snapshot(state: MobileHelmSnapshot): void
+  setGunneryState(state: MobileGunneryHudState): void
+  cancelAim(): void
+  setAtRest(anchor: boolean, hoist: number): void
   resetState(): void
   dispose(): void
 }
 
-const STYLE_ID = 'helm-mobile-controls-style'
+const MIRROR_KEY = 'helm-lab:hud-mirror'
 const ROW_HOLD_THRESHOLD_SEC = 0.25
-const GAP = 12
-
+const TAP_MAX_MS = 160
+const TAP_MAX_PX = 10
+const TRAVERSE_PER_PX = 0.28
+const ELEVATION_PER_PX = 0.16
+const TRAVERSE_LIMIT_DEG = 18
+const ELEVATION_MIN_DEG = 2
+const ELEVATION_MAX_DEG = 24
+const ELEVATION_DEFAULT_DEG = 13
 const IDLE_INPUT: MobileHelmInput = {
   helm: 0,
   hoistAxis: 0,
+  hoistTarget: 0,
   anchor: false,
   back: false,
   rowEffort: 0,
+  holdCourse: false,
+  helmTouched: false,
   activeHelm: false,
   anyActive: false,
 }
@@ -77,261 +144,57 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max)
 }
 
-function ensureStyles(): void {
-  if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return
-  const style = document.createElement('style')
-  style.id = STYLE_ID
-  style.textContent = `
-.hh-root {
-  position: fixed;
-  inset: 0;
-  z-index: 25;
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-  touch-action: none;
-}
-.hh-chips {
-  position: fixed;
-  top: calc(10px + env(safe-area-inset-top, 0px));
-  right: calc(10px + env(safe-area-inset-right, 0px));
-  left: calc(10px + env(safe-area-inset-left, 0px));
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  pointer-events: none;
-}
-.hh-chip {
-  box-sizing: border-box;
-  pointer-events: auto;
-  touch-action: none;
-  min-width: 44px;
-  min-height: 44px;
-  height: 44px;
-  padding: 0 12px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(10, 24, 38, 0.72);
-  color: #eef3fc;
-  font: 600 11px/1 ui-sans-serif, system-ui, sans-serif;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-  backdrop-filter: blur(6px);
-}
-.hh-chip.hh-active {
-  border-color: rgba(97, 208, 255, 0.85);
-  background: rgba(34, 96, 140, 0.78);
-  color: #e9fbff;
-}
-.hh-helm {
-  box-sizing: border-box;
-  position: fixed;
-  left: max(14px, calc(env(safe-area-inset-left, 0px) + 8px));
-  bottom: max(14px, calc(env(safe-area-inset-bottom, 0px) + 10px));
-  width: clamp(132px, 42vw, 240px);
-  height: 84px;
-  border-radius: 42px;
-  border: 2px solid rgba(115, 217, 255, 0.34);
-  background: rgba(8, 18, 28, 0.55);
-  backdrop-filter: blur(6px);
-  pointer-events: auto;
-  touch-action: none;
-}
-@media (max-width: 520px), (max-height: 500px) {
-  .hh-helm {
-    height: 78px;
-    border-radius: 39px;
+function readMirrorPreference(): boolean {
+  try {
+    return window.localStorage?.getItem(MIRROR_KEY) === 'left'
+  } catch {
+    return false
   }
 }
-.hh-helm-label {
-  position: absolute;
-  top: 7px;
-  color: rgba(184, 222, 255, 0.5);
-  font: 600 9px/1 ui-sans-serif, system-ui, sans-serif;
-  letter-spacing: 0.08em;
-  pointer-events: none;
-}
-.hh-helm-label-port {
-  left: 13px;
-}
-.hh-helm-label-stbd {
-  right: 13px;
-}
-.hh-helm-center {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 2px;
-  height: 30px;
-  margin-left: -1px;
-  margin-top: -15px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.28);
-  pointer-events: none;
-}
-.hh-helm-tick {
-  position: absolute;
-  top: 50%;
-  width: 2px;
-  height: 12px;
-  margin-top: -6px;
-  margin-left: -1px;
-  border-radius: 2px;
-  background: rgba(115, 217, 255, 0.45);
-  pointer-events: none;
-}
-.hh-helm-tick-port {
-  left: calc(50% - var(--hh-half, 40px));
-}
-.hh-helm-tick-stbd {
-  left: calc(50% + var(--hh-half, 40px));
-}
-.hh-helm-puck {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 48px;
-  height: 48px;
-  margin-left: -24px;
-  margin-top: -24px;
-  border-radius: 999px;
-  border: 2px solid rgba(255, 255, 255, 0.72);
-  background: rgba(79, 216, 255, 0.6);
-  box-shadow: 0 0 0 5px rgba(79, 216, 255, 0.16), 0 4px 16px rgba(0, 0, 0, 0.4);
-  pointer-events: none;
-}
-.hh-helm-active .hh-helm-puck {
-  background: rgba(79, 216, 255, 0.9);
-}
-.hh-cluster {
-  position: fixed;
-  right: max(16px, calc(env(safe-area-inset-right, 0px) + 8px));
-  bottom: max(20px, calc(env(safe-area-inset-bottom, 0px) + 10px));
-  width: 0;
-  height: 0;
-  pointer-events: none;
-}
-.hh-sail {
-  box-sizing: border-box;
-  position: absolute;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border-radius: 16px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  color: #f3f7ff;
-  font: 700 13px/1 ui-sans-serif, system-ui, sans-serif;
-  letter-spacing: 0.04em;
-  backdrop-filter: blur(6px);
-  pointer-events: auto;
-  touch-action: none;
-  transition: transform 0.07s ease, background 0.07s ease, border-color 0.07s ease;
-}
-.hh-sail.hh-pressed {
-  transform: scale(0.94);
-}
-.hh-anchor {
-  border-radius: 18px;
-}
-.hh-hoist {
-  border-color: rgba(74, 222, 128, 0.65);
-  background: rgba(20, 83, 45, 0.56);
-}
-.hh-hoist.hh-pressed {
-  background: rgba(34, 197, 94, 0.72);
-}
-.hh-reef {
-  border-color: rgba(248, 150, 113, 0.65);
-  background: rgba(127, 46, 29, 0.56);
-}
-.hh-reef.hh-pressed {
-  background: rgba(239, 90, 68, 0.72);
-}
-.hh-anchor {
-  border-color: rgba(246, 196, 83, 0.75);
-  background: rgba(96, 80, 28, 0.58);
-}
-.hh-anchor.hh-active {
-  background: rgba(245, 181, 11, 0.8);
-}
-.hh-back {
-  border-color: rgba(251, 164, 66, 0.78);
-  background: rgba(138, 78, 18, 0.58);
-}
-.hh-back.hh-pressed {
-  background: rgba(244, 128, 18, 0.82);
-}
-.hh-row {
-  border-color: rgba(125, 211, 252, 0.7);
-  background: rgba(24, 58, 74, 0.58);
-}
-.hh-row.hh-pressed {
-  background: rgba(34, 80, 102, 0.74);
-}
-.hh-row.hh-row-irons {
-  border-color: rgba(251, 191, 36, 0.92);
-}
-.hh-row.hh-row-steady {
-  border-color: rgba(74, 222, 128, 0.9);
-  background: rgba(20, 110, 68, 0.76);
-}
-.hh-row.hh-row-hard {
-  border-color: rgba(255, 138, 77, 0.95);
-  background: rgba(186, 74, 24, 0.84);
-}
-.hh-row.hh-row-winded {
-  border-color: rgba(248, 113, 113, 0.92);
-  background: rgba(145, 34, 34, 0.78);
-}
-.hh-row.hh-row-winded.hh-pressed {
-  background: rgba(175, 44, 44, 0.88);
-}
-.hh-row.hh-row-standby {
-  border-color: rgba(74, 222, 128, 0.58);
-  background: rgba(22, 82, 62, 0.54);
-}
-.hh-row-text {
-  position: relative;
-  z-index: 1;
-  pointer-events: none;
-}
-.hh-row-bar {
-  position: absolute;
-  left: 9px;
-  right: 9px;
-  top: 5px;
-  height: 3px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.16);
-  overflow: hidden;
-  pointer-events: none;
-}
-.hh-row-fill {
-  display: block;
-  height: 100%;
-  width: 100%;
-  border-radius: 2px;
-  background: rgba(79, 229, 143, 0.95);
-}
-.hh-row-mark {
-  position: absolute;
-  left: 25%;
-  top: 0;
-  width: 1px;
-  height: 100%;
-  background: rgba(255, 242, 209, 0.85);
-  display: none;
-}
-`
-  document.head.appendChild(style)
+
+function writeMirrorPreference(mirrored: boolean): void {
+  try {
+    window.localStorage?.setItem(MIRROR_KEY, mirrored ? 'left' : 'right')
+  } catch {
+    // Private mode / disabled storage: the mirror still works for this session.
+  }
 }
 
-interface HeldButton {
-  el: HTMLButtonElement
-  cancel(): void
+const TILE_ICONS: Record<string, string> = {
+  cam: `
+  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+    <rect x="1.4" y="4" width="11.2" height="8.2" rx="2" stroke="currentColor" stroke-width="1.3"/>
+    <path d="M4.6 4l1-1.9h2.8L9.4 4" stroke="currentColor" stroke-width="1.3"/>
+    <circle cx="7" cy="8.1" r="2.2" stroke="currentColor" stroke-width="1.3"/>
+  </svg>`,
+  ship: `
+  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+    <path d="M1.8 9.6h10.4l-1.4 2.4H3.2L1.8 9.6Z" stroke="currentColor" stroke-width="1.3"/>
+    <path d="M7 1.6v8M7 1.6c2 .6 3.4 2 3.9 4.4H7" stroke="currentColor" stroke-width="1.3"/>
+  </svg>`,
+  trim: `
+  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+    <path d="M1.5 4h11M1.5 7h11M1.5 10h11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+    <circle cx="4.6" cy="4" r="1.4" stroke="currentColor" stroke-width="1.2"/>
+    <circle cx="9.4" cy="7" r="1.4" stroke="currentColor" stroke-width="1.2"/>
+    <circle cx="6" cy="10" r="1.4" stroke="currentColor" stroke-width="1.2"/>
+  </svg>`,
+  mirror: `
+  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+    <path d="M7 1.4v11.2" stroke="currentColor" stroke-width="1.2" stroke-dasharray="1.6 2"/>
+    <path d="M5.2 3.3L1.8 7l3.4 3.7Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M8.8 3.3L12.2 7l-3.4 3.7Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+  </svg>`,
+  audio: `
+  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+    <path d="M2 5.5h2.2L7.5 3v8L4.2 8.5H2z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M9.6 5.2a2.6 2.6 0 0 1 0 3.6M11.2 3.6a4.8 4.8 0 0 1 0 6.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+  </svg>`,
+  reset: `
+  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+    <path d="M12.2 7a5.2 5.2 0 1 1-1.7-3.9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+    <path d="M12.4 1.6v2.9h-2.9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
 }
 
 /**
@@ -345,23 +208,28 @@ export function attachMobileHelmControls(actions: MobileHelmActions): MobileHelm
       active: false,
       read: () => IDLE_INPUT,
       snapshot() {},
+      setGunneryState() {},
+      cancelAim() {},
+      setAtRest() {},
       resetState() {},
       dispose() {},
     }
   }
 
-  ensureStyles()
-
   const cleanups: Array<() => void> = []
   const root = document.createElement('div')
   root.className = 'hh-root'
+  // --- Local state -------------------------------------------------------------------------
 
   let helmValue = 0
-  let helmHalf = 40
+  let lashedHelm = 0
   let helmPointer: number | null = null
-  let hoistHeld = false
-  let reefHeld = false
-  let backHeld = false
+  let helmStartX = 0
+  let helmStartValue = 0
+  let holdActive = false
+  let holdMode: 'off' | 'rudder' | 'heading' = 'off'
+  let sailTarget = 0
+  let sailTouched = false
   let anchorDown = false
   let anchorTapAge = 999
   let snapshotSeen = false
@@ -372,6 +240,31 @@ export function attachMobileHelmControls(actions: MobileHelmActions): MobileHelm
   let lookPointer: number | null = null
   let lookX = 0
   let lookY = 0
+  let mirror = readMirrorPreference()
+  let drawerOpen = false
+  let muted = false
+  let backendLabel = 'WEBGPU'
+  let side: TouchBroadsideSide = 1
+  let gunneryDestroyed = 0
+  let gunneryTotal = 7
+
+  // Aim state
+  let aiming = false
+  let aimPointer: number | null = null
+  let cancelZone: DOMRect | null = null
+  let aimX = 50,
+    aimY = 40
+  let aimStartX = 0
+  let aimStartY = 0
+  let aimMoved = false
+  let aimStartElev = ELEVATION_DEFAULT_DEG
+  let aimDownAt = 0
+  let elevationDeg = ELEVATION_DEFAULT_DEG
+  let screenAimDeg = 0
+  let reload = 1
+  let gunneryAwash = false
+  let gunneryRange: number | null = null
+  let targetLocked = false
 
   const feedback: MobileHelmSnapshot = {
     stamina: 1,
@@ -383,394 +276,778 @@ export function attachMobileHelmControls(actions: MobileHelmActions): MobileHelm
     rowWinded: false,
   }
 
-  // --- Top-right chips ---------------------------------------------------------------------
+  root.innerHTML = `${art.DEFINITIONS}
+  <div class="hh-scrim"></div>
+  <div class="hh-wind-wrap">${art.WIND}</div>
+  <div class="hh-topright">
+    <div class="hh-target" id="combat-score">${art.TARGET}</div>
+    <button class="hh-menu" type="button" data-hh-ui aria-label="Chart table" aria-expanded="false">${art.MENU}</button>
+  </div>
+  <div class="hh-deck">
+    <button type="button" class="hh-micro hh-anchor-btn" data-hh-ui aria-label="Anchor">${art.badge('Anchor')}</button>
+    <button type="button" class="hh-micro hh-oars-btn" data-hh-ui aria-label="Row">${art.badge('Row')}<progress max="1" aria-label="Stamina" hidden></progress></button>
+    <button type="button" class="hh-micro hh-hold" data-hh-ui aria-label="Hold course">${art.badge('Hold')}</button>
+    <div class="hh-wheel" role="slider" data-hh-ui aria-label="Steer" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0">${art.WHEEL}</div>
+    <div id="combat-arc" class="hh-arc">
+      <button class="hh-batt" type="button" data-hh-ui>${art.SIDE}</button>
+      <button class="hh-aim-hit" data-hh-ui type="button" aria-label="Fire. Hold to aim, release on Cancel to stop.">${art.FIRE}</button>
+      <div class="hh-cancel" data-hh-ui>${art.CANCEL}</div>
+    </div>
+  </div>
+  <div class="hh-reticle">${art.RETICLE}<span class="hh-reticle-label"></span></div>
+  <div class="hh-aim-note" role="status">Release to cancel</div>`
 
-  const chips = document.createElement('div')
-  chips.className = 'hh-chips'
-  chips.setAttribute('data-hh-ui', '')
+  function part<T extends Element = HTMLElement>(selector: string): T {
+    const node = root.querySelector<T>(selector)
+    if (!node) throw new Error(`Missing helm control ${selector}`)
+    return node
+  }
+  const menuButton = part('.hh-menu')
+  const speedValue = part<SVGTextElement>('.hh-tele-speed')
+  const stageWord = part<SVGTextElement>('.hh-stage-word')
+  const windArrow = part<SVGGElement>('.hh-wind-arrow')
+  const windSpeedVal = part<SVGTextElement>('.hh-wind-speed')
+  const targetText = part<SVGTextElement>('.hh-target text')
+  const wheel = part('.hh-wheel')
+  const wheelBody = part<SVGGElement>('.hh-wheel-body')
+  const holdButton = part('.hh-hold')
+  const holdWord = part<SVGTextElement>('.hh-hold text')
+  const anchorButton = part('.hh-anchor-btn')
+  const oarsButton = part('.hh-oars-btn')
+  const staminaBar = part<HTMLProgressElement>('.hh-oars-btn progress')
+  const battery = part('.hh-batt')
+  const sideText = part<SVGTextElement>('.hh-batt text')
+  const aimHit = part('.hh-aim-hit')
+  const fireLabel = part<SVGTextElement>('.hh-aim-hit text')
+  const puckReload = part<SVGCircleElement>('.hh-puck-reload')
+  const cancelTarget = part('.hh-cancel')
+  const reticle = part('.hh-reticle')
+  const reticleLabel = part('.hh-reticle-label')
+  const sail = attachSailControl(root, selectStage)
+  part('.hh-deck').append(sail.host)
 
-  function makeChip(label: string, onClick: () => void): HTMLButtonElement {
+  // --- chart-table drawer -------------------------------------------------------------------
+
+  const backdrop = document.createElement('div')
+  backdrop.className = 'hh-backdrop'
+  backdrop.setAttribute('data-hh-ui', '')
+
+  const drawer = document.createElement('div')
+  drawer.className = 'hh-drawer'
+  drawer.setAttribute('data-hh-ui', '')
+  drawer.setAttribute('role', 'dialog')
+  drawer.setAttribute('aria-label', 'Chart table')
+  drawer.setAttribute('aria-hidden', 'true')
+
+  const drawerHead = document.createElement('div')
+  drawerHead.className = 'hh-drawer-head'
+  const drawerTitle = document.createElement('b')
+  drawerTitle.textContent = 'CHART TABLE'
+  const drawerHint = document.createElement('span')
+  drawerHint.textContent = 'TAP ⋯ TO CLOSE'
+  drawerHead.append(drawerTitle)
+  drawerHead.append(drawerHint)
+  const drawerGrid = document.createElement('div')
+  drawerGrid.className = 'hh-drawer-grid'
+
+  interface Tile {
+    key: string
+    label: string
+    value: HTMLElement
+  }
+  const tiles: Tile[] = []
+  const tileDefs: Array<{ key: string; label: string }> = [
+    { key: 'cam', label: 'CAM' },
+    { key: 'ship', label: 'SHIP' },
+    { key: 'trim', label: 'TRIM' },
+    { key: 'mirror', label: 'MIRROR' },
+    { key: 'audio', label: 'AUDIO' },
+    { key: 'reset', label: 'RESET' },
+  ]
+  for (const def of tileDefs) {
     const button = document.createElement('button')
     button.type = 'button'
-    button.className = 'hh-chip'
-    button.textContent = label
+    button.className = 'hh-tile'
+    button.dataset.tile = def.key
     button.setAttribute('data-hh-ui', '')
-    const handler = (event: PointerEvent) => {
-      event.preventDefault()
-      onClick()
-      navigator.vibrate?.(6)
+    const iconMarkup = TILE_ICONS[def.key]
+    if (iconMarkup) button.innerHTML = iconMarkup
+    const textWrap = document.createElement('span')
+    const label = document.createElement('b')
+    label.textContent = def.label
+    const value = document.createElement('i')
+    value.textContent = ''
+    textWrap.append(label, value)
+    button.appendChild(textWrap)
+    drawerGrid.appendChild(button)
+    tiles.push({ key: def.key, label: def.label, value })
+  }
+
+  const musicButton = document.createElement('button')
+  musicButton.type = 'button'
+  musicButton.className = 'hh-music'
+  musicButton.setAttribute('data-hh-ui', '')
+  musicButton.onclick = () => {
+    actions.onToggleMusic()
+    paintDrawer()
+  }
+  const drawerFoot = document.createElement('div')
+  drawerFoot.className = 'hh-drawer-foot'
+  const footBackend = document.createElement('b')
+  footBackend.textContent = 'WEBGPU'
+  const footHeel = document.createElement('span')
+  const footDrift = document.createElement('span')
+  const footWind = document.createElement('span')
+  drawerFoot.append(footBackend, footHeel, footDrift, footWind)
+
+  const skyControls = document.createElement('div')
+  skyControls.className = 'hh-atmosphere'
+  const choose = (title: string, values: Record<string, string>, value: string) => {
+    const label = document.createElement('label')
+    label.textContent = title
+    const select = document.createElement('select')
+    for (const [key, text] of Object.entries(values)) select.add(new Option(text, key))
+    select.value = value
+    label.append(select)
+    skyControls.append(label)
+    return select
+  }
+  const weatherSelect = choose(
+    'WEATHER',
+    {
+      auto: 'Changing',
+      clear: 'Clear sky',
+      cloudy: 'Clouds',
+      shower: 'Rain',
+      mist: 'Mist',
+      storm: 'Storm',
+    },
+    actions.weatherMode ?? 'auto',
+  )
+  const times: Record<string, string> = {
+    cycle: 'Day & night',
+    '6.5': 'Sunrise',
+    '11.0': 'Daylight',
+    '17.0': 'Golden hour',
+    '22.0': 'Moonlight',
+  }
+  const hourKey =
+    actions.fixedHour == null
+      ? 'cycle'
+      : String(
+          Number.isInteger(actions.fixedHour) ? actions.fixedHour.toFixed(1) : actions.fixedHour,
+        )
+  times[hourKey] ??= `${hourKey} h`
+  const timeSelect = choose('LIGHT', times, hourKey)
+  function changeSky() {
+    actions.onSkyChange?.(
+      WEATHER_MODES.find((v) => v === weatherSelect.value) ?? 'auto',
+      timeSelect.value === 'cycle' ? null : Number(timeSelect.value),
+    )
+  }
+  weatherSelect.onchange = timeSelect.onchange = changeSky
+  drawer.append(drawerHead, drawerGrid, skyControls, musicButton, drawerFoot)
+  root.append(backdrop, drawer)
+
+  // --- Painting (all dirty-checked) ----------------------------------------------------------
+
+  let lastSpeedText = ''
+  let lastStageKey = ''
+  let lastWindDeg = Number.NaN
+  let lastWindSpeedText = ''
+  let lastSideKey = ''
+  let lastBatteryKey = ''
+  let lastWheelDeg = Number.NaN
+  let lastHoldKey = ''
+  let lastOarsKey = ''
+  let lastTargetText = ''
+  let lastReticleKey = ''
+  let lastDrawerKey = ''
+  let lastFootKey = ''
+
+  function paintTelemetry() {
+    const text = `${(feedback.speedKnots ?? 0).toFixed(1)} kt`
+    if (lastSpeedText !== text) {
+      lastSpeedText = text
+      speedValue.textContent = text
     }
-    button.addEventListener('pointerdown', handler)
-    cleanups.push(() => button.removeEventListener('pointerdown', handler))
-    chips.appendChild(button)
-    return button
+    const warning = feedback.aground
+      ? 'GROUNDED'
+      : feedback.backed
+        ? 'REVERSE'
+        : feedback.irons
+          ? 'INTO WIND'
+          : feedback.pointOfSail === 'HOVE TO'
+            ? 'DRIFTING'
+            : ''
+    if (warning !== lastStageKey) {
+      lastStageKey = warning
+      stageWord.textContent = warning || 'SPEED'
+      stageWord.classList.toggle('hh-warning', !!warning)
+    }
+    const windDeg = Math.round(feedback.windRelDeg ?? 0)
+    if (windDeg !== lastWindDeg) {
+      lastWindDeg = windDeg
+      windArrow.setAttribute('transform', `rotate(${windDeg})`)
+    }
+    const windSpeedText = `${Math.round(feedback.windSpeedKnots ?? 0)} kt`
+    if (windSpeedText !== lastWindSpeedText) {
+      lastWindSpeedText = windSpeedText
+      windSpeedVal.textContent = windSpeedText
+    }
   }
 
-  const trimChip = makeChip('TRIM', () => {
-    feedback.autoTrim = !feedback.autoTrim
-    paintChips()
-    actions.onToggleTrim()
-  })
-  makeChip('CAM', () => actions.onCycleCamera())
-  makeChip('SHIP', () => actions.onCycleShip())
-  makeChip('RESET', () => actions.onReset())
-  root.appendChild(chips)
-
-  // --- Bottom-left helm track --------------------------------------------------------------
-
-  const helmTrack = document.createElement('div')
-  helmTrack.className = 'hh-helm'
-  helmTrack.setAttribute('data-hh-ui', '')
-  helmTrack.setAttribute('role', 'slider')
-  helmTrack.setAttribute('aria-label', 'Helm port to starboard')
-  helmTrack.setAttribute('aria-valuemin', '-1')
-  helmTrack.setAttribute('aria-valuemax', '1')
-  helmTrack.setAttribute('aria-valuenow', '0')
-
-  const portLabel = document.createElement('span')
-  portLabel.className = 'hh-helm-label hh-helm-label-port'
-  portLabel.textContent = 'PORT'
-  const stbdLabel = document.createElement('span')
-  stbdLabel.className = 'hh-helm-label hh-helm-label-stbd'
-  stbdLabel.textContent = 'STBD'
-  const centreNotch = document.createElement('span')
-  centreNotch.className = 'hh-helm-center'
-  const portTick = document.createElement('span')
-  portTick.className = 'hh-helm-tick hh-helm-tick-port'
-  const stbdTick = document.createElement('span')
-  stbdTick.className = 'hh-helm-tick hh-helm-tick-stbd'
-  const puck = document.createElement('span')
-  puck.className = 'hh-helm-puck'
-  helmTrack.append(portLabel, stbdLabel, centreNotch, portTick, stbdTick, puck)
-  root.appendChild(helmTrack)
-
-  function positionPuck(): void {
-    puck.style.transform = `translate3d(${helmValue * helmHalf}px, 0, 0)`
-    helmTrack.setAttribute('aria-valuenow', helmValue.toFixed(2))
+  function paintBattery() {
+    const name = side === -1 ? 'Left' : 'Right'
+    if (name !== lastSideKey) {
+      lastSideKey = name
+      sideText.textContent = name
+      sideText.setAttribute('x', side === -1 ? '11' : '-11')
+      battery.setAttribute('aria-label', `Switch side, currently ${name}`)
+      battery.setAttribute('aria-pressed', String(side === -1))
+    }
+    const progress = Math.min(99, Math.round(reload * 100))
+    const text = gunneryAwash ? 'Wait' : reload < 0.999 ? `${progress}%` : 'FIRE'
+    if (text !== lastBatteryKey) {
+      lastBatteryKey = text
+      fireLabel.textContent = text
+      puckReload.setAttribute(
+        'stroke-dashoffset',
+        String(gunneryAwash || reload >= 0.999 ? 100 : 100 - progress),
+      )
+      aimHit.setAttribute('aria-disabled', String(gunneryAwash || reload < 0.999))
+    }
+  }
+  function paintWheel() {
+    const degrees = Math.round(helmValue * 135)
+    if (degrees === lastWheelDeg) return
+    lastWheelDeg = degrees
+    wheelBody.setAttribute('transform', `rotate(${degrees})`)
+    wheel.setAttribute('aria-valuenow', helmValue.toFixed(2))
+  }
+  function paintHold() {
+    const key = `${holdActive}|${holdMode}`
+    if (lastHoldKey === key) return
+    lastHoldKey = key
+    holdButton.setAttribute('aria-pressed', String(holdActive))
+    holdButton.setAttribute(
+      'aria-label',
+      holdActive ? (holdMode === 'heading' ? 'Holding course' : 'Holding turn') : 'Hold course',
+    )
+    holdWord.textContent = holdActive ? 'Held' : 'Hold'
+  }
+  function paintSail() {
+    sail.update(sailTouched ? sailTarget : (feedback.sailHoist ?? sailTarget))
+  }
+  function currentEffort() {
+    return rowHeld && rowPromoted ? 2 : rowSteady ? 1 : 0
+  }
+  function paintOars() {
+    const active = currentEffort() > 0 || feedback.rowEffort > 0
+    const stamina = Math.round(clamp(feedback.stamina, 0, 1) * 100)
+    const key = `${active}|${stamina}|${feedback.rowWinded}`
+    if (key === lastOarsKey) return
+    lastOarsKey = key
+    oarsButton.setAttribute('aria-pressed', String(active))
+    staminaBar.hidden = stamina === 100 && !feedback.rowWinded
+    staminaBar.value = stamina / 100
+    staminaBar.classList.toggle('hh-tired', feedback.rowWinded)
+  }
+  function paintTargets() {
+    const text = `${gunneryDestroyed} / ${gunneryTotal}`
+    if (text !== lastTargetText) {
+      lastTargetText = text
+      targetText.textContent = text
+    }
+  }
+  function paintAim() {
+    if (!aiming) return
+    const range = `${Math.round(gunneryRange ?? 0)} m`
+    const key = `${range}|${targetLocked}|${aimX}|${aimY}`
+    if (key === lastReticleKey) return
+    lastReticleKey = key
+    reticle.style.left = `${aimX}%`
+    reticle.style.top = `${aimY}%`
+    reticleLabel.textContent = range
+    reticle.classList.toggle('hh-locked', targetLocked)
   }
 
-  function refreshHelm(): void {
-    const width = helmTrack.getBoundingClientRect().width
-    helmHalf = Math.max(24, (width > 0 ? width : 132) * 0.5 - 28)
-    helmTrack.style.setProperty('--hh-half', `${helmHalf}px`)
-    positionPuck()
-  }
-
-  function updateHelmFromX(clientX: number): void {
-    const rect = helmTrack.getBoundingClientRect()
-    const half = Math.max(24, rect.width * 0.5 - 28)
-    helmHalf = half
-    const centre = rect.left + rect.width * 0.5
-    const norm = clamp((clientX - centre) / half, -1, 1)
-    helmValue = Math.abs(norm) < 0.06 ? 0 : norm
-    positionPuck()
-  }
-
-  function releaseHelm(): void {
-    if (helmPointer !== null) {
-      const pointerId = helmPointer
-      helmPointer = null
-      try {
-        helmTrack.releasePointerCapture(pointerId)
-      } catch {
-        // Capture may already be gone after a cancel or a tab switch.
+  function paintDrawer(): void {
+    const heel = Math.round(feedback.heelDeg ?? 0)
+    const drift = Math.round(feedback.driftDeg ?? 0)
+    const windSpeed = Math.round(feedback.windSpeedKnots ?? 0)
+    const backend = feedback.backend ?? backendLabel
+    const footKey = `${backend}|${heel}|${drift}|${windSpeed}`
+    if (footKey !== lastFootKey) {
+      lastFootKey = footKey
+      footBackend.textContent = backend.toUpperCase()
+      footHeel.textContent = `Heel ${heel}°`
+      footDrift.textContent = `Drift ${drift}°`
+      footWind.textContent = `Wind ${windSpeed}kt`
+    }
+    if (!drawerOpen) return
+    const preset = (feedback.presetName ?? 'sloop').toUpperCase()
+    const camera = (feedback.cameraPreset ?? 'chase').toUpperCase()
+    const trim = feedback.autoTrim ? 'AUTO ON' : 'MANUAL'
+    const mirrorText = mirror ? 'LEFT HAND' : 'RIGHT HAND'
+    const audio = muted ? 'MUTED' : 'SOUND ON'
+    const music = actions.musicEnabled()
+    const key = `${music}|${camera}|${preset}|${trim}|${mirrorText}|${audio}`
+    if (key === lastDrawerKey) return
+    lastDrawerKey = key
+    musicButton.textContent = music ? '♫  Music on · Two Shores' : '♫  Music off'
+    musicButton.setAttribute('aria-pressed', String(music))
+    for (const tile of tiles) {
+      let value = ''
+      switch (tile.key) {
+        case 'cam':
+          value = camera
+          break
+        case 'ship':
+          value = preset
+          break
+        case 'trim':
+          value = trim
+          break
+        case 'mirror':
+          value = mirrorText
+          break
+        case 'audio':
+          value = audio
+          break
+        default:
+          value = 'RESTART'
       }
+      tile.value.textContent = value
     }
-    helmValue = 0
-    helmTrack.classList.remove('hh-helm-active')
-    positionPuck()
   }
 
-  const onHelmDown = (event: PointerEvent) => {
+  function paintAll(): void {
+    paintTelemetry()
+    paintBattery()
+    paintWheel()
+    paintHold()
+    paintSail()
+    paintOars()
+    paintTargets()
+    paintAim()
+    paintDrawer()
+  }
+
+  // --- Drawer --------------------------------------------------------------------------------
+
+  function setDrawer(open: boolean): void {
+    if (drawerOpen === open) return
+    drawerOpen = open
+    drawer.classList.toggle('hh-open', open)
+    backdrop.classList.toggle('hh-open', open)
+    menuButton.classList.toggle('hh-open', open)
+    menuButton.setAttribute('aria-expanded', String(open))
+    drawer.setAttribute('aria-hidden', String(!open))
+    if (open) {
+      sail.reset()
+      endAim(false)
+      lastDrawerKey = ''
+      paintDrawer()
+    }
+    actions.onUiTick?.()
+  }
+
+  // --- Input helpers -------------------------------------------------------------------------
+
+  function toggleMute(): void {
+    if (actions.onToggleMute) {
+      actions.onToggleMute()
+      muted = !muted
+    } else {
+      // No mute callback wired yet: the keyboard binding still owns `M`, so press it virtually.
+      const down = new KeyboardEvent('keydown', { code: 'KeyM', bubbles: true })
+      const up = new KeyboardEvent('keyup', { code: 'KeyM', bubbles: true })
+      window.dispatchEvent(down)
+      window.dispatchEvent(up)
+      muted = !muted
+    }
+    lastDrawerKey = ''
+    paintDrawer()
+    actions.onUiTick?.()
+  }
+
+  function toggleHold(): void {
+    holdActive = !holdActive
+    holdMode = holdActive ? (actions.onToggleHold ? 'heading' : 'rudder') : 'off'
+    if (holdActive) {
+      lashedHelm = helmValue
+    } else {
+      helmValue = 0
+      lashedHelm = 0
+      paintWheel()
+    }
+    actions.onToggleHold?.()
+    paintHold()
+    actions.onUiTick?.()
+    navigator.vibrate?.(8)
+  }
+
+  function toggleSide(): void {
+    side = side === 1 ? -1 : 1
+    actions.onToggleSide?.()
+    paintBattery()
+    paintAim()
+    actions.onUiTick?.()
+    navigator.vibrate?.(6)
+  }
+
+  function selectStage(target: number): void {
+    if (sailTouched && sailTarget === target) return
+    sailTouched = true
+    sailTarget = target
+    paintSail()
+    actions.onUiTick?.()
+  }
+
+  // --- ⑤ wheel pointer -----------------------------------------------------------------------
+
+  const onWheelDown = (event: PointerEvent): void => {
     if (helmPointer !== null) return
     event.preventDefault()
     helmPointer = event.pointerId
+    helmStartX = event.clientX
+    helmStartValue = holdActive ? lashedHelm : helmValue
     try {
-      helmTrack.setPointerCapture(event.pointerId)
+      wheel.setPointerCapture(event.pointerId)
     } catch {
-      // Synthetic events and a cancelled touch may not own a capturable pointer.
+      // Synthetic events may not own a capturable pointer.
     }
-    helmTrack.classList.add('hh-helm-active')
-    updateHelmFromX(event.clientX)
+    paintWheel()
   }
-  const onHelmMove = (event: PointerEvent) => {
+  const onWheelMove = (event: PointerEvent): void => {
     if (event.pointerId !== helmPointer) return
     event.preventDefault()
-    updateHelmFromX(event.clientX)
+    const points = event.getCoalescedEvents?.() ?? []
+    const sample = points.length > 0 ? points[points.length - 1] : event
+    if (!sample) return
+    const next = wheelDrag(helmStartValue, helmStartX, sample.clientX, innerWidth)
+    const value = Math.abs(next) < 0.05 ? 0 : next
+    if (Math.abs(value - helmValue) < 0.0005) return
+    helmValue = value
+    if (holdActive) lashedHelm = value
+    paintWheel()
   }
-  const onHelmUp = (event: PointerEvent) => {
+  const onWheelUp = (event: PointerEvent): void => {
     if (event.pointerId !== helmPointer) return
-    releaseHelm()
+    helmPointer = null
+    try {
+      wheel.releasePointerCapture(event.pointerId)
+    } catch {
+      // Already released after a cancel.
+    }
+    if (!holdActive) {
+      helmValue = 0
+      paintWheel()
+    }
   }
-  helmTrack.addEventListener('pointerdown', onHelmDown)
-  helmTrack.addEventListener('pointermove', onHelmMove)
-  helmTrack.addEventListener('pointerup', onHelmUp)
-  helmTrack.addEventListener('pointercancel', onHelmUp)
+  const onWheelCancel = (event: PointerEvent): void => {
+    if (event.pointerId !== helmPointer) return
+    helmPointer = null
+    if (!holdActive) helmValue = 0
+    paintWheel()
+  }
+  wheel.addEventListener('pointerdown', onWheelDown)
+  wheel.addEventListener('pointermove', onWheelMove)
+  wheel.addEventListener('pointerup', onWheelUp)
+  wheel.addEventListener('pointercancel', onWheelCancel)
+  wheel.addEventListener('lostpointercapture', onWheelCancel)
   cleanups.push(() => {
-    helmTrack.removeEventListener('pointerdown', onHelmDown)
-    helmTrack.removeEventListener('pointermove', onHelmMove)
-    helmTrack.removeEventListener('pointerup', onHelmUp)
-    helmTrack.removeEventListener('pointercancel', onHelmUp)
+    wheel.removeEventListener('pointerdown', onWheelDown)
+    wheel.removeEventListener('pointermove', onWheelMove)
+    wheel.removeEventListener('pointerup', onWheelUp)
+    wheel.removeEventListener('pointercancel', onWheelCancel)
+    wheel.removeEventListener('lostpointercapture', onWheelCancel)
   })
 
-  // --- Bottom-right sail cluster -----------------------------------------------------------
+  // --- HOLD / menu / battery -----------------------------------------------------------------
 
-  const cluster = document.createElement('div')
-  cluster.className = 'hh-cluster'
-  cluster.setAttribute('data-hh-ui', '')
-
-  const hoistButton = makeSailButton('hoist', 'HOIST')
-  const reefButton = makeSailButton('reef', 'REEF')
-  const anchorButton = makeSailButton('anchor', 'ANCHOR')
-  const backButton = makeSailButton('back', 'BACK')
-  const rowButton = makeSailButton('row', '')
-
-  const rowBar = document.createElement('span')
-  rowBar.className = 'hh-row-bar'
-  const rowFill = document.createElement('span')
-  rowFill.className = 'hh-row-fill'
-  const rowMark = document.createElement('span')
-  rowMark.className = 'hh-row-mark'
-  rowBar.append(rowFill, rowMark)
-  const rowText = document.createElement('span')
-  rowText.className = 'hh-row-text'
-  rowText.textContent = 'ROW'
-  rowButton.append(rowBar, rowText)
-
-  root.appendChild(cluster)
-
-  function makeSailButton(id: string, label: string): HTMLButtonElement {
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.className = `hh-sail hh-${id}`
-    button.textContent = label
-    button.setAttribute('data-hh-ui', '')
-    cluster.appendChild(button)
-    return button
+  const onHoldDown = (event: PointerEvent): void => {
+    event.preventDefault()
+    toggleHold()
   }
+  holdButton.addEventListener('pointerdown', onHoldDown)
+  cleanups.push(() => holdButton.removeEventListener('pointerdown', onHoldDown))
 
-  function bindHeld(
-    button: HTMLButtonElement,
-    onDown: () => void,
-    onRelease: (cancelled: boolean) => void,
-  ): HeldButton {
-    let pointerId: number | null = null
-    const release = (event: PointerEvent, cancelled: boolean) => {
-      if (event.pointerId !== pointerId) return
-      pointerId = null
-      button.classList.remove('hh-pressed')
-      onRelease(cancelled)
-    }
-    const down = (event: PointerEvent) => {
-      if (pointerId !== null) return
-      event.preventDefault()
-      pointerId = event.pointerId
-      try {
-        button.setPointerCapture(event.pointerId)
-      } catch {
-        // Synthetic events and a cancelled touch may not own a capturable pointer.
-      }
-      button.classList.add('hh-pressed')
-      onDown()
-      navigator.vibrate?.(8)
-    }
-    const up = (event: PointerEvent) => release(event, false)
-    const cancel = (event: PointerEvent) => release(event, true)
-    button.addEventListener('pointerdown', down)
-    button.addEventListener('pointerup', up)
-    button.addEventListener('pointercancel', cancel)
-    button.addEventListener('lostpointercapture', cancel)
-    cleanups.push(() => {
-      button.removeEventListener('pointerdown', down)
-      button.removeEventListener('pointerup', up)
-      button.removeEventListener('pointercancel', cancel)
-      button.removeEventListener('lostpointercapture', cancel)
-    })
-    return {
-      el: button,
-      cancel() {
-        const id = pointerId
-        pointerId = null
-        if (id !== null) {
-          try {
-            button.releasePointerCapture(id)
-          } catch {
-            // Already released.
-          }
-        }
-        button.classList.remove('hh-pressed')
-        onRelease(true)
-      },
+  const onMenuDown = (event: PointerEvent): void => {
+    event.preventDefault()
+    setDrawer(!drawerOpen)
+  }
+  menuButton.addEventListener('pointerdown', onMenuDown)
+  cleanups.push(() => menuButton.removeEventListener('pointerdown', onMenuDown))
+
+  const onBatteryDown = (event: PointerEvent): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!aiming) toggleSide()
+  }
+  battery.addEventListener('pointerdown', onBatteryDown)
+  cleanups.push(() => battery.removeEventListener('pointerdown', onBatteryDown))
+
+  const onBackdropDown = (event: PointerEvent): void => {
+    event.preventDefault()
+    setDrawer(false)
+  }
+  backdrop.addEventListener('pointerdown', onBackdropDown)
+  cleanups.push(() => backdrop.removeEventListener('pointerdown', onBackdropDown))
+
+  const onEscape = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') {
+      if (drawerOpen) setDrawer(false)
+      if (sail.active) sail.reset()
     }
   }
+  document.addEventListener('keydown', onEscape)
+  cleanups.push(() => document.removeEventListener('keydown', onEscape))
 
-  const hoistHeldButton = bindHeld(
-    hoistButton,
-    () => {
-      hoistHeld = true
-    },
-    () => {
-      hoistHeld = false
-    },
-  )
-  const reefHeldButton = bindHeld(
-    reefButton,
-    () => {
-      reefHeld = true
-    },
-    () => {
-      reefHeld = false
-    },
-  )
-  const backHeldButton = bindHeld(
-    backButton,
-    () => {
-      backHeld = true
-    },
-    () => {
-      backHeld = false
-    },
-  )
-  bindHeld(
-    anchorButton,
-    () => {
-      anchorDown = !anchorDown
+  // --- Drawer tiles ---------------------------------------------------------------------------
+
+  const onTileDown = (event: PointerEvent): void => {
+    event.preventDefault()
+    const target = event.currentTarget
+    if (!(target instanceof HTMLElement)) return
+    switch (target.dataset.tile) {
+      case 'cam':
+        actions.onCycleCamera()
+        break
+      case 'ship':
+        actions.onCycleShip()
+        break
+      case 'trim':
+        actions.onToggleTrim()
+        break
+      case 'mirror':
+        applyMirror(!mirror, true)
+        break
+      case 'audio':
+        toggleMute()
+        break
+      case 'reset':
+        actions.onReset()
+        break
+      default:
+        break
+    }
+    lastDrawerKey = ''
+    paintDrawer()
+    actions.onUiTick?.()
+    navigator.vibrate?.(6)
+  }
+  for (const tile of drawerGrid.querySelectorAll<HTMLElement>('.hh-tile')) {
+    tile.addEventListener('pointerdown', onTileDown)
+    cleanups.push(() => tile.removeEventListener('pointerdown', onTileDown))
+  }
+
+  let anchorPointer: number | null = null
+  const onAnchorDown = (event: PointerEvent): void => {
+    if (anchorPointer !== null) return
+    event.preventDefault()
+    anchorPointer = event.pointerId
+    anchorDown = !anchorDown
+    anchorTapAge = 0
+    if (anchorDown) rowSteady = false
+    paintAnchor()
+    paintOars()
+    actions.onUiTick?.()
+    navigator.vibrate?.(8)
+  }
+  const onAnchorUp = (): void => {
+    anchorPointer = null
+  }
+  anchorButton.addEventListener('pointerdown', onAnchorDown)
+  anchorButton.addEventListener('pointerup', onAnchorUp)
+  anchorButton.addEventListener('pointercancel', onAnchorUp)
+  cleanups.push(() => {
+    anchorButton.removeEventListener('pointerdown', onAnchorDown)
+    anchorButton.removeEventListener('pointerup', onAnchorUp)
+    anchorButton.removeEventListener('pointercancel', onAnchorUp)
+  })
+
+  let oarsPointer: number | null = null
+  const onOarsDown = (event: PointerEvent): void => {
+    if (oarsPointer !== null) return
+    event.preventDefault()
+    oarsPointer = event.pointerId
+    if (anchorDown) {
+      anchorDown = false
       anchorTapAge = 0
-      // Anchored sweeps are pointless: drop the STEADY latch so it cannot resume silently
-      // when the anchor is weighed.
-      if (anchorDown) rowSteady = false
       paintAnchor()
-      paintRow()
-    },
-    () => {},
-  )
-  bindHeld(
-    rowButton,
-    () => {
-      rowHeld = true
-      rowHoldSec = 0
-      rowPromoted = false
-      paintRow()
-    },
-    (cancelled) => {
-      if (!rowHeld) return
-      rowHeld = false
-      // A promoted hold was a HARD pull, never a tap, so its release must not toggle STEADY;
-      // a cancelled touch belongs to a system gesture and is dropped the same way.
-      if (!cancelled && !rowPromoted) rowSteady = !rowSteady
-      rowHoldSec = 0
-      rowPromoted = false
-      paintRow()
-    },
-  )
-
-  // --- Painting ---------------------------------------------------------------------------
-
-  function paintChips(): void {
-    trimChip.classList.toggle('hh-active', feedback.autoTrim)
-    trimChip.setAttribute('aria-pressed', String(feedback.autoTrim))
+    }
+    rowHeld = true
+    rowHoldSec = 0
+    rowPromoted = false
+    paintOars()
+    navigator.vibrate?.(8)
   }
+  const onOarsUp = (event: PointerEvent): void => {
+    if (event.pointerId !== oarsPointer) return
+    oarsPointer = null
+    if (!rowHeld) return
+    rowHeld = false
+    if (!rowPromoted) rowSteady = !rowSteady
+    rowHoldSec = 0
+    rowPromoted = false
+    paintOars()
+    actions.onUiTick?.()
+  }
+  const onOarsCancel = (event: PointerEvent): void => {
+    if (event.pointerId !== oarsPointer) return
+    oarsPointer = null
+    rowHeld = false
+    rowHoldSec = 0
+    rowPromoted = false
+    paintOars()
+  }
+  oarsButton.addEventListener('pointerdown', onOarsDown)
+  oarsButton.addEventListener('pointerup', onOarsUp)
+  oarsButton.addEventListener('pointercancel', onOarsCancel)
+  oarsButton.addEventListener('lostpointercapture', onOarsCancel)
+  cleanups.push(() => {
+    oarsButton.removeEventListener('pointerdown', onOarsDown)
+    oarsButton.removeEventListener('pointerup', onOarsUp)
+    oarsButton.removeEventListener('pointercancel', onOarsCancel)
+    oarsButton.removeEventListener('lostpointercapture', onOarsCancel)
+  })
 
   function paintAnchor(): void {
-    anchorButton.classList.toggle('hh-active', anchorDown)
-    anchorButton.setAttribute('aria-pressed', String(anchorDown))
+    if (anchorButton.getAttribute('aria-pressed') !== String(anchorDown))
+      anchorButton.setAttribute('aria-pressed', String(anchorDown))
   }
 
-  function currentEffort(): number {
-    let effort = rowSteady ? 1 : 0
-    if (rowHeld && rowPromoted) effort = 2
-    if (feedback.rowEffort > effort) effort = feedback.rowEffort
-    return effort
+  // --- ④ aim pointer (2-axis polar drag) ------------------------------------------------------
+
+  function emitAimChange(): void {
+    actions.onAimChange?.({ aiming, elevationDeg, screenAimDeg, side })
   }
 
-  function paintRow(): void {
-    const effort = currentEffort()
-    const winded = feedback.rowWinded
-    const standby = rowSteady && effort === 0 && !winded
-    const pressed = rowButton.classList.contains('hh-pressed')
-    let className = 'hh-sail hh-row'
-    if (winded) className += ' hh-row-winded'
-    else if (effort >= 2) className += ' hh-row-hard'
-    else if (effort === 1) className += ' hh-row-steady'
-    else if (standby) className += ' hh-row-standby'
-    else if (feedback.irons) className += ' hh-row-irons'
-    if (pressed) className += ' hh-pressed'
-    rowButton.className = className
-
-    const narrow = window.innerWidth <= 520
-    if (winded) {
-      rowText.textContent = 'WINDED'
-      rowText.style.fontSize = narrow ? '9px' : '10px'
-    } else if (effort >= 2) {
-      rowText.textContent = 'PULL'
-      rowText.style.fontSize = '13px'
-    } else {
-      rowText.textContent = 'ROW'
-      rowText.style.fontSize = '13px'
+  function endAim(fire: boolean): void {
+    if (aimPointer === null) return
+    const pointer = aimPointer
+    // Invalidate the gesture first. Neither a later lift nor lost capture may fire it.
+    aimPointer = null
+    cancelZone = null
+    aiming = false
+    if (aimHit.hasPointerCapture(pointer)) aimHit.releasePointerCapture(pointer)
+    root.classList.remove('hh-aiming', 'hh-cancelling')
+    actions.onAimTick?.(false)
+    if (fire) {
+      const drag = aimMoved || performance.now() - aimDownAt >= TAP_MAX_MS
+      fireBroadside({ aiming: drag, elevationDeg, screenAimDeg: drag ? screenAimDeg : 0, side })
     }
-
-    const showBar = effort > 0 || feedback.stamina < 0.995 || winded
-    rowBar.style.display = showBar ? 'block' : 'none'
-    rowFill.style.width = `${clamp(feedback.stamina, 0, 1) * 100}%`
-    rowFill.style.background = winded
-      ? 'rgba(242, 82, 82, 0.95)'
-      : effort >= 2
-        ? 'rgba(255, 158, 71, 0.95)'
-        : 'rgba(79, 229, 143, 0.95)'
-    rowMark.style.display = winded ? 'block' : 'none'
+    screenAimDeg = 0
+    elevationDeg = ELEVATION_DEFAULT_DEG
+    emitAimChange()
+    paintAim()
+    paintBattery()
   }
 
-  // --- Responsive layout ------------------------------------------------------------------
-
-  function setRect(
-    el: HTMLElement,
-    left: number,
-    top: number,
-    width: number,
-    height: number,
-  ): void {
-    el.style.left = `${left}px`
-    el.style.top = `${top}px`
-    el.style.width = `${width}px`
-    el.style.height = `${height}px`
+  function fireBroadside(aim: MobileGunneryAimState): void {
+    actions.onFireBroadside?.(aim)
+    actions.onUiTick?.()
+    navigator.vibrate?.(12)
   }
 
-  function layoutCluster(): void {
-    const narrow = window.innerWidth <= 520
-    const hoistW = narrow ? 66 : 78
-    const hoistH = narrow ? 82 : 92
-    const reefW = narrow ? 62 : 72
-    const reefH = narrow ? 70 : 78
-    const anchorW = narrow ? 64 : 78
-    const anchorH = narrow ? 46 : 54
-    const backW = narrow ? 56 : 72
-    const backH = narrow ? 46 : 54
-
-    setRect(hoistButton, -hoistW, -hoistH, hoistW, hoistH)
-    setRect(anchorButton, -anchorW, -(hoistH + GAP + anchorH), anchorW, anchorH)
-    setRect(rowButton, -anchorW, -(hoistH + GAP + anchorH + GAP + anchorH), anchorW, anchorH)
-    setRect(reefButton, -(hoistW + GAP + reefW), -reefH, reefW, reefH)
-    setRect(
-      backButton,
-      -(hoistW + GAP + reefW) + (reefW - backW),
-      -(reefH + GAP + backH),
-      backW,
-      backH,
+  function applyAim(clientX: number, clientY: number): void {
+    if (
+      !aimMoved &&
+      (Math.abs(clientX - aimStartX) > TAP_MAX_PX || Math.abs(clientY - aimStartY) > TAP_MAX_PX)
+    ) {
+      aimMoved = true
+    }
+    // Only the view-to-ship conversion depends on the active side.
+    const curveDelta = clientX - aimStartX
+    const radialDelta = -(clientY - aimStartY)
+    const nextScreenAim = clamp(
+      curveDelta * TRAVERSE_PER_PX,
+      -TRAVERSE_LIMIT_DEG,
+      TRAVERSE_LIMIT_DEG,
     )
-    // ANCHOR is the longest sail-cluster label; a 64 px wide, 10 px chip keeps it clear of the
-    // border on 320 px phones instead of pressing against it.
-    anchorButton.style.fontSize = narrow ? '10px' : '13px'
-    anchorButton.style.letterSpacing = narrow ? '0.02em' : '0.04em'
-    anchorButton.style.minWidth = narrow ? '64px' : '78px'
-    paintRow()
+    const nextElevation = clamp(
+      aimStartElev + radialDelta * ELEVATION_PER_PX,
+      ELEVATION_MIN_DEG,
+      ELEVATION_MAX_DEG,
+    )
+    if (
+      Math.abs(nextScreenAim - screenAimDeg) < 0.01 &&
+      Math.abs(nextElevation - elevationDeg) < 0.01
+    ) {
+      return
+    }
+    screenAimDeg = nextScreenAim
+    elevationDeg = nextElevation
+    emitAimChange()
+    paintAim()
   }
 
-  function onResize(): void {
-    layoutCluster()
-    refreshHelm()
+  const onAimDown = (event: PointerEvent): void => {
+    if (
+      sail.active ||
+      aimPointer !== null ||
+      event.button !== 0 ||
+      !document.body.classList.contains('combat-open')
+    )
+      return
+    event.preventDefault()
+    aimPointer = event.pointerId
+    aimStartX = event.clientX
+    aimStartY = event.clientY
+    aimMoved = false
+    aimStartElev = elevationDeg
+    aimDownAt = performance.now()
+    aiming = true
+    root.classList.add('hh-aiming')
+    cancelZone = cancelTarget.getBoundingClientRect()
+    emitAimChange()
+    paintAim()
+    paintBattery()
+    try {
+      aimHit.setPointerCapture(event.pointerId)
+    } catch {
+      // Synthetic events may not own a capturable pointer.
+    }
+    actions.onAimTick?.(true)
   }
 
-  // --- Empty-area look drag (GUI-first) ----------------------------------------------------
+  function cancelAt(event: PointerEvent) {
+    return cancelZone !== null && overCancel(cancelZone, event.clientX, event.clientY)
+  }
+  const onAimMove = (event: PointerEvent) => {
+    if (event.pointerId !== aimPointer) return
+    event.preventDefault()
+    const cancel = cancelAt(event)
+    root.classList.toggle('hh-cancelling', cancel)
+    if (!cancel) applyAim(event.clientX, event.clientY)
+  }
+  const onAimUp = (event: PointerEvent) => {
+    if (event.pointerId !== aimPointer) return
+    const cancel = cancelAt(event)
+    if (!cancel) applyAim(event.clientX, event.clientY)
+    endAim(!cancel)
+    if (cancel) navigator.vibrate?.(8)
+  }
+  const onAimCancel = (event: PointerEvent): void => {
+    if (event.pointerId !== aimPointer) return
+    endAim(false)
+  }
+  aimHit.addEventListener('pointerdown', onAimDown)
+  aimHit.addEventListener('pointermove', onAimMove)
+  aimHit.addEventListener('pointerup', onAimUp)
+  aimHit.addEventListener('pointercancel', onAimCancel)
+  aimHit.addEventListener('lostpointercapture', onAimCancel)
+  cleanups.push(() => {
+    aimHit.removeEventListener('pointerdown', onAimDown)
+    aimHit.removeEventListener('pointermove', onAimMove)
+    aimHit.removeEventListener('pointerup', onAimUp)
+    aimHit.removeEventListener('pointercancel', onAimCancel)
+    aimHit.removeEventListener('lostpointercapture', onAimCancel)
+  })
+
+  // --- Empty-area look drag (GUI-first) -------------------------------------------------------
 
   function isUiTarget(target: EventTarget | null): boolean {
     if (typeof Element === 'undefined') return false
@@ -779,7 +1056,7 @@ export function attachMobileHelmControls(actions: MobileHelmActions): MobileHelm
 
   const onLookDown = (event: PointerEvent) => {
     if (lookPointer !== null) return
-    if (isUiTarget(event.target)) return
+    if (isUiTarget(event.target) || sail.active || drawerOpen) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
     lookPointer = event.pointerId
     lookX = event.clientX
@@ -796,8 +1073,8 @@ export function attachMobileHelmControls(actions: MobileHelmActions): MobileHelm
       actions.onLook(dx, dy)
     }
   }
-  const onLookUp = (event: PointerEvent) => {
-    if (event.pointerId === lookPointer) lookPointer = null
+  const onLookUp = (event: Event) => {
+    if ((event as PointerEvent).pointerId === lookPointer) lookPointer = null
   }
 
   window.addEventListener('pointerdown', onLookDown, { capture: true, passive: false })
@@ -811,26 +1088,72 @@ export function attachMobileHelmControls(actions: MobileHelmActions): MobileHelm
     window.removeEventListener('pointercancel', onLookUp)
   })
 
-  // --- Held-state cancellation -------------------------------------------------------------
+  // --- Throttled telemetry from the desktop HUD -----------------------------------------------
+
+  const onTelemetry = (event: Event): void => {
+    const detail = (event as CustomEvent<HelmTelemetryFrame>).detail
+    if (!detail) return
+    feedback.speedKnots = detail.speedKnots
+    feedback.windRelDeg = detail.windRelDeg
+    feedback.windSpeedKnots = detail.windSpeedKnots
+    feedback.heelDeg = detail.heelDeg
+    feedback.driftDeg = detail.driftDeg
+    feedback.sailHoist = detail.sailHoist
+    feedback.sailStage = detail.sailStage
+    feedback.pointOfSail = detail.pointOfSail
+    feedback.rudderAngleRad = detail.rudderAngleRad
+    feedback.ukc = detail.ukc
+    feedback.aground = detail.aground
+    feedback.backed = detail.backed
+    feedback.irons = detail.irons
+    feedback.stamina = detail.rowStamina
+    feedback.autoTrim = detail.autoTrim
+    feedback.presetName = detail.presetName
+    feedback.cameraPreset = detail.cameraPreset
+    if (!sailTouched) sailTarget = detail.sailHoist
+    paintAll()
+  }
+  window.addEventListener(HELM_TELEMETRY_EVENT, onTelemetry)
+  cleanups.push(() => window.removeEventListener(HELM_TELEMETRY_EVENT, onTelemetry))
+
+  // --- Mirror ---------------------------------------------------------------------------------
+
+  function applyMirror(mirrored: boolean, persist: boolean): void {
+    mirror = mirrored
+    root.classList.toggle('is-mirrored', mirror)
+    if (persist) writeMirrorPreference(mirror)
+    lastReticleKey = ''
+    lastDrawerKey = ''
+    paintAim()
+    paintDrawer()
+    actions.onUiTick?.()
+  }
+
+  // --- Held-state cancellation ----------------------------------------------------------------
 
   function clearHeld(): void {
-    hoistHeldButton.cancel()
-    reefHeldButton.cancel()
-    backHeldButton.cancel()
+    endAim(false)
+    sail.reset()
     rowHeld = false
     rowHoldSec = 0
     rowPromoted = false
-    releaseHelm()
+    oarsPointer = null
+    anchorPointer = null
+    helmPointer = null
+    if (!holdActive) {
+      helmValue = 0
+    }
     lookPointer = null
-    paintRow()
+    paintAll()
   }
 
   const onVisibilityChange = () => {
-    clearHeld()
+    if (document.hidden) clearHeld()
   }
   const onWindowBlur = () => {
     clearHeld()
   }
+  const onResize = clearHeld
   document.addEventListener('visibilitychange', onVisibilityChange)
   window.addEventListener('blur', onWindowBlur)
   window.addEventListener('resize', onResize)
@@ -842,42 +1165,59 @@ export function attachMobileHelmControls(actions: MobileHelmActions): MobileHelm
     window.removeEventListener('orientationchange', onResize)
   })
 
+  // --- Mount -----------------------------------------------------------------------------------
+
+  const backendPill = document.getElementById('backend-pill')
+  const backendText = backendPill?.textContent?.trim()
+  if (backendText) backendLabel = backendText
+
+  root.classList.toggle('is-mirrored', mirror)
   document.body.classList.add('helm-touch-active')
   cleanups.push(() => document.body.classList.remove('helm-touch-active'))
   document.body.appendChild(root)
-  layoutCluster()
-  refreshHelm()
-  paintChips()
-  paintAnchor()
-  paintRow()
+  paintAll()
 
   return {
     active: true,
+    cancelAim() {
+      endAim(false)
+    },
     read(dt = 1 / 60) {
       const step = Math.max(0, dt)
       anchorTapAge = Math.min(999, anchorTapAge + step)
+
       if (rowHeld) {
         rowHoldSec += step
         if (!rowPromoted && rowHoldSec >= ROW_HOLD_THRESHOLD_SEC) {
           rowPromoted = true
-          paintRow()
+          paintOars()
         }
       }
-      const baseEffort = rowSteady ? 1 : 0
-      const rowEffort = rowHeld && rowPromoted ? 2 : baseEffort
+
+      // Follow the hull's actual hoist. The three ships set canvas at different rates.
+      const delta = sailTarget - (feedback.sailHoist ?? sailTarget)
+      // Ease through the final 2% to avoid oscillating across a stage at full speed.
+      const hoistAxis = sailTouched ? clamp(delta / 0.02, -1, 1) : 0
+
+      const effort = currentEffort()
+      const helm = helmPointer !== null ? helmValue : holdActive ? lashedHelm : 0
       return {
-        helm: helmPointer !== null ? helmValue : 0,
-        hoistAxis: hoistHeld ? 1 : reefHeld ? -1 : 0,
+        helm,
+        hoistAxis,
+        hoistTarget: sailTarget,
         anchor: anchorDown,
-        back: backHeld,
-        rowEffort,
+        back: sail.back,
+        rowEffort: effort,
+        holdCourse: holdActive,
+        helmTouched: helmPointer !== null || holdActive,
         activeHelm: helmPointer !== null,
         anyActive:
           helmPointer !== null ||
-          hoistHeld ||
-          reefHeld ||
-          backHeld ||
+          aimPointer !== null ||
+          sail.active ||
           rowHeld ||
+          oarsPointer !== null ||
+          anchorPointer !== null ||
           lookPointer !== null,
       }
     },
@@ -889,27 +1229,78 @@ export function attachMobileHelmControls(actions: MobileHelmActions): MobileHelm
       feedback.irons = state.irons
       feedback.rowEffort = state.rowEffort
       feedback.rowWinded = state.rowWinded
+      if (state.speedKnots !== undefined) feedback.speedKnots = state.speedKnots
+      if (state.windRelDeg !== undefined) feedback.windRelDeg = state.windRelDeg
+      if (state.sailHoist !== undefined) feedback.sailHoist = state.sailHoist
+      if (state.sailStage !== undefined) feedback.sailStage = state.sailStage
+      if (state.pointOfSail !== undefined) feedback.pointOfSail = state.pointOfSail
+      if (state.aground !== undefined) feedback.aground = state.aground
+      if (state.heelDeg !== undefined) feedback.heelDeg = state.heelDeg
+      if (state.driftDeg !== undefined) feedback.driftDeg = state.driftDeg
+      if (state.windSpeedKnots !== undefined) feedback.windSpeedKnots = state.windSpeedKnots
+      if (state.presetName !== undefined) feedback.presetName = state.presetName
+      if (state.cameraPreset !== undefined) feedback.cameraPreset = state.cameraPreset
+      if (state.backend !== undefined) feedback.backend = state.backend
+      if (state.muted !== undefined) muted = state.muted
+      if (state.rudderAngleRad !== undefined) feedback.rudderAngleRad = state.rudderAngleRad
+      if (state.ukc !== undefined) feedback.ukc = state.ukc
+      if (state.holdCourse !== undefined && state.holdCourse !== holdActive) {
+        holdActive = state.holdCourse
+        if (!holdActive && helmPointer === null) helmValue = lashedHelm = 0
+      }
+      if (state.holdMode !== undefined) holdMode = state.holdMode
       if (!snapshotSeen) {
         snapshotSeen = true
         anchorDown = state.anchor
       } else if (anchorTapAge > 0.5 && state.anchor !== anchorDown) {
-        // A stale frame must not undo a tap, but a change made elsewhere (keyboard anchor on
-        // a ?touch=1 desktop) settles once the local tap has had time to reach the sim.
+        // A stale frame must not undo a tap, but a change made elsewhere (keyboard anchor on a
+        // ?touch=1 desktop) settles once the local tap has had time to reach the sim.
         anchorDown = state.anchor
       }
-      paintChips()
       paintAnchor()
-      paintRow()
+      paintAll()
+    },
+    setGunneryState(state) {
+      side = state.side
+      const nextReload = clamp(state.reloadProgress, 0, 1)
+      if (Math.abs(nextReload - reload) > 0.001) reload = nextReload
+      aimX = state.aimX
+      aimY = state.aimY
+      gunneryAwash = state.awash
+      gunneryRange = state.rangeM > 0 ? state.rangeM : null
+      targetLocked = state.targetLocked
+      gunneryDestroyed = Math.max(0, Math.round(state.targetsDestroyed ?? gunneryDestroyed))
+      gunneryTotal = Math.max(1, Math.round(state.targetsTotal ?? gunneryTotal))
+      paintBattery()
+      paintTargets()
+      paintAim()
+      paintDrawer()
     },
     resetState() {
       // Pause / benchmark entry: drop fingers and centre the helm, but keep the deliberate
-      // latches (anchor, STEADY) because the same vessel resumes afterwards.
+      // latches (anchor, oars, lashed helm, sail stage) because the same vessel resumes.
       clearHeld()
+      setDrawer(false)
+    },
+    setAtRest(anchor, hoist) {
+      holdActive = false
+      lashedHelm = 0
+      holdMode = 'off'
+      anchorDown = anchor
+      anchorTapAge = 0
+      sailTouched = false
+      sailTarget = hoist
+      feedback.sailHoist = hoist
+      rowSteady = false
+      feedback.rowEffort = 0
+      clearHeld()
+      paintAnchor()
     },
     dispose() {
       clearHeld()
       for (const cleanup of cleanups) cleanup()
       root.remove()
+      document.body.classList.remove('helm-touch-active')
     },
   }
 }

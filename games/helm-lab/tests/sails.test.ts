@@ -36,7 +36,7 @@ import {
 
 /**
  * Port of `games/helm-lab/tests/pure/test_sails.gd`: the wind-to compass convention, gust
- * periodicity, island lee attenuation, the per-rig no-go/peak/run polar, dead-run blanketing,
+ * variation, island lee attenuation, the per-rig no-go/peak/run polar, dead-run blanketing,
  * yard trim efficiency, backed sails, CE-CLR weather helm and reef stages.
  */
 
@@ -88,12 +88,13 @@ describe('helm-lab sails', () => {
     near(lengthVec3(trade), 1, 0.000001, 'every compass wind vector is unit length')
   })
 
-  test('the deterministic gust repeats on the 120 s loop', () => {
+  test('weather gusts are deterministic and independent of the wave loop', () => {
     near(gustFactor(0), 1, 0.0000001, 'gust starts neutral')
-    near(gustFactor(120), 1, 0.000001, 'gust repeats each wave loop')
+    expect(gustFactor(120)).not.toBeCloseTo(gustFactor(0), 5)
+    expect(gustFactor(120, 7)).not.toEqual(gustFactor(120, 8))
     for (let i = 0; i < 41; i++) {
       const gust = gustFactor(i * 3)
-      expect(gust >= 0.86 && gust <= 1.14, 'gust stays inside the modelled band').toBe(true)
+      expect(gust >= 0.85 && gust <= 1.15, 'gust stays inside the modelled band').toBe(true)
     }
   })
 
