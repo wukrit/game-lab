@@ -1,15 +1,16 @@
 import { describe, expect, test } from 'bun:test'
 import { ResourceScope } from '@lab/core'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { ClampToEdgeWrapping, RepeatWrapping } from 'three/webgpu'
-import { type FormaPart, flattenGltfParts } from '../src/assets/forma-assets.ts'
+import { Box3, ClampToEdgeWrapping, RepeatWrapping, Triangle, Vector3 } from 'three/webgpu'
+import manifest from '../assets/baku/manifest.json'
+import { flattenGltfParts, type ModelPart } from '../src/assets/model-assets.ts'
+import { nominalDims } from '../src/assets/ship-layout.ts'
 import { createWeatherMaps } from '../src/assets/weather-maps.ts'
-import { dressFormaModel } from '../src/assets/woodwork.ts'
-
+import { harborLayout, QUAY_DEPTH, QUAY_HEIGHT, QUAY_WIDTH } from '../src/sim/harbor.ts'
 import { contourPoint, wallSegments } from '../src/sim/island-shape.ts'
 import { createScenarioSpec } from '../src/sim/scenarios.ts'
-import { villageModel } from '../src/world/harbor.ts'
-import { CLIFF_U, IslandBuilder } from '../src/world/island-builder.ts'
+import { surveyPassage } from '../src/sim/voyage.ts'
+import { CLIFF_U, IslandBuilder, landmarkPadRadius } from '../src/world/island-builder.ts'
 
 describe('Helm Lab surface maps', () => {
   test('resets reuse the bakes and dispose each pair of textures independently', () => {
@@ -83,12 +84,14 @@ describe('Helm Lab surface maps', () => {
   })
 })
 
-function compatible({ geometry }: FormaPart) {
+function compatible({ geometry }: ModelPart) {
   const pos = geometry.getAttribute('position')
   const normal = geometry.getAttribute('normal')
   return (
     geometry.index === null &&
-    Object.keys(geometry.attributes).length === 2 &&
+    Object.keys(geometry.attributes).every((key) =>
+      ['position', 'normal', 'color'].includes(key),
+    ) &&
     pos.count > 0 &&
     pos.count % 3 === 0 &&
     pos.count === normal.count &&
@@ -97,73 +100,131 @@ function compatible({ geometry }: FormaPart) {
   )
 }
 
-describe('Helm Lab model detail', () => {
-  for (const key of [
-    'sloop',
-    'brigantine',
-    'galleon',
-    'fittings',
-    'jetty',
-    'lighthouse',
-    'fort',
-    'hulk',
-    'wreck',
-  ] as const) {
-    test(`${key} accepts mergeable detail without changing the hull layout`, async () => {
-      const fleet = key === 'sloop' || key === 'brigantine' || key === 'galleon'
-      const path = new URL(`../assets/forma/${fleet ? 'ship_' : ''}${key}.glb`, import.meta.url)
-      const { scene } = await new GLTFLoader().parseAsync(await Bun.file(path).arrayBuffer(), '')
+async function readModel(key: string, scope: ResourceScope) {
+  const path = new URL(`../assets/baku/${key}.glb`, import.meta.url)
+  const bytes = await Bun.file(path).arrayBuffer()
+  const { scene } = await new GLTFLoader().parseAsync(bytes, '')
+  scope.trackObject(scene)
+  const parts = flattenGltfParts(scene)
+  for (const p of parts) scope.track(p.geometry)
+  return parts
+}
+
+describe('Baku model library', () => {
+  for (const [file, entry] of Object.entries(manifest)) {
+    test(`${file} matches the export and keeps its paint and flat geometry`, async () => {
       const scope = new ResourceScope()
-      scope.trackObject(scene)
-      const parts = flattenGltfParts(scene)
-      const hull = parts.find((p) => p.name === 'hull__hull')
-      const before = hull?.geometry.getAttribute('position').array.slice()
-      const original = new Set(parts)
       try {
-        dressFormaModel(key, parts)
-        const added = parts.filter((p) => !original.has(p))
-        expect(added.length).toBeGreaterThan(0)
-        expect(added.every(compatible)).toBe(true)
-        if (fleet) {
-          expect(before).toBeDefined()
-          expect(parts.filter((p) => p.name === 'hull__hull')).toHaveLength(1)
-          expect(
-            parts.find((p) => p.name === 'hull__hull')?.geometry.getAttribute('position').array,
-          ).toEqual(before)
-          expect(added.some((p) => p.part === 'windrose')).toBe(true)
-          expect(parts.some((p) => p.part.startsWith('qd_step_'))).toBe(false)
-          const wales = added.filter((p) => p.part === 'wale')
-          expect(wales).toHaveLength(4)
-          const hullGeometry = hull?.geometry
-          if (!hullGeometry) throw new Error('Hull geometry missing')
-          hullGeometry.computeBoundingBox()
-          for (const part of wales) {
-            part.geometry.computeBoundingBox()
-            const box = part.geometry.boundingBox
-            if (!box || !hullGeometry.boundingBox) throw new Error('Missing hull bounds')
-            expect(box.min.z).toBeLessThanOrEqual(hullGeometry.boundingBox.min.z + 0.01)
-            expect(box.max.z).toBeGreaterThanOrEqual(hullGeometry.boundingBox.max.z - 0.01)
-            expect(box.min.x * box.max.x).toBeGreaterThan(0)
+        const bytes = await Bun.file(
+          new URL(`../assets/baku/${file}`, import.meta.url),
+        ).arrayBuffer()
+        expect(bytes.byteLength).toBe(entry.bytes)
+        expect(new Bun.CryptoHasher('sha256').update(bytes).digest('hex')).toBe(entry.sha256)
+        const parts = await readModel(file.slice(0, -4), scope)
+        expect(parts.length).toBeGreaterThan(0)
+        expect(new Set(parts.map((p) => p.name)).size).toBe(parts.length)
+        expect(parts.every(compatible)).toBe(true)
+        for (const { material, geometry } of parts) {
+          expect(material).not.toBe('')
+          const paint = geometry.getAttribute('color')
+          if (material === 'painted' || (file === 'targets.glb' && material === 'white')) {
+            expect(paint.itemSize).toBe(3)
+            expect(paint.count).toBe(geometry.getAttribute('position').count)
+            expect(paint.array.every(Number.isFinite)).toBe(true)
           }
-          expect(parts.some((p) => p.part.startsWith('lantern_cage_'))).toBe(false)
         }
       } finally {
-        for (const part of parts) scope.track(part.geometry)
         scope.dispose()
       }
     })
   }
+  for (const preset of ['sloop', 'brigantine', 'galleon'] as const) {
+    test(`${preset} exposes one true hull for the rig and rowlock queries`, async () => {
+      const scope = new ResourceScope()
+      try {
+        const parts = await readModel(`ship_${preset}`, scope)
+        const hulls = parts.filter((p) => p.name === 'hull__hull')
+        expect(hulls).toHaveLength(1)
+        const geometry = hulls[0]?.geometry
+        if (!geometry) throw new Error('Hull missing')
+        geometry.computeBoundingBox()
+        const box = geometry.boundingBox
+        if (!box) throw new Error('Hull bounds missing')
+        const dims = nominalDims(preset)
+        expect(box.min.z).toBeCloseTo(-dims.length / 2)
+        expect(box.max.z).toBeCloseTo(dims.length / 2)
+        expect(box.min.y).toBeCloseTo(-dims.draft)
+        expect(box.max.x - box.min.x).toBeCloseTo(dims.beam, 1)
+        expect(new Set(parts.map((p) => p.material)).size).toBe(15)
+        expect(parts.some((p) => p.material === 'window')).toBe(true)
+        expect(parts.some((p) => p.material === 'lamp')).toBe(true)
+      } finally {
+        scope.dispose()
+      }
+    })
+  }
+  test('rig, scenery and target attachment names match the game', async () => {
+    const scope = new ResourceScope()
+    try {
+      for (const [key, ids] of Object.entries({
+        scenery: [
+          'market',
+          'wharf',
+          'sweep',
+          'gull',
+          'dolphin',
+          'trader',
+          'ferry',
+          'lantern',
+          'bottle',
+          'float',
+          'glints',
+        ],
+        targets: ['barge', 'kegs', 'watch-nest', 'fort-battery', 'hulk', 'pennant'],
+        fittings: [
+          'mast_spar',
+          'mast_top',
+          'mast_step',
+          'mast_partners',
+          'mast_cap',
+          'mast_crosstree',
+          'mast_collar',
+          'helmstand',
+          'wheel',
+          'oarport_ring',
+          'yard',
+          'rudder',
+          'rudder_gudgeon',
+          'buoy_gate',
+          'buoy_slalom',
+          'buoy_channel',
+        ],
+      })) {
+        const parts = await readModel(key, scope)
+        for (const id of ids) expect(parts.some((p) => p.part === id)).toBe(true)
+      }
+    } finally {
+      scope.dispose()
+    }
+  })
 })
 
 describe('Helm Lab island models', () => {
   test('both detail levels share the complete bent coastline on every island', async () => {
     const scope = new ResourceScope()
     try {
-      const path = new URL('../assets/forma/island_props.glb', import.meta.url)
+      const path = new URL('../assets/baku/island_props.glb', import.meta.url)
       const { scene } = await new GLTFLoader().parseAsync(await Bun.file(path).arrayBuffer(), '')
       scope.trackObject(scene)
       const props = flattenGltfParts(scene)
       for (const part of props) scope.track(part.geometry)
+      for (const kind of ['palm', 'bush'])
+        for (let i = 0; i < 4; i++) {
+          for (const level of ['near', 'shared', 'far']) {
+            expect(props.some((p) => p.part === `${kind}${i}_${level}`)).toBe(true)
+          }
+        }
+      let swaying = false
       for (const spec of createScenarioSpec('open-sea').islands) {
         const { close, distant } = new IslandBuilder(spec).bakeLevels(props)
         scope.track(close)
@@ -175,6 +236,10 @@ describe('Helm Lab island models', () => {
           expect(buffer.count).toBe(pos.count)
           expect(buffer.array.every(Number.isFinite)).toBe(true)
         }
+        const flex = close.getAttribute('palmFlex')
+        expect(flex.count).toBe(pos.count)
+        expect(flex.array.every((x) => x >= 0 && x <= 1)).toBe(true)
+        if (flex.array.some((x) => x > 0.25)) swaying = true
         const near = close.drawRange
         const far = distant.drawRange
         expect(near.start).toBe(0)
@@ -191,6 +256,7 @@ describe('Helm Lab island models', () => {
           expect(shared.has(`${Math.fround(p.x)},${Math.fround(p.y)}`)).toBe(true)
         }
       }
+      expect(swaying).toBe(true)
     } finally {
       scope.dispose()
     }
@@ -225,6 +291,64 @@ describe('Helm Lab island models', () => {
 })
 
 describe('The Sailmaker’s Silver waterfronts', () => {
+  test('both town decks meet the pier and stay clear of terrain and props at either distance', async () => {
+    const scope = new ResourceScope()
+    try {
+      const scene = createScenarioSpec('open-sea')
+      const props = await readModel('island_props', scope)
+      const towns = await readModel('scenery', scope)
+      for (const jetty of scene.landmarks.filter((l) => l.kind === 'jetty')) {
+        const quay = harborLayout(jetty)
+        const island = scene.islands.find((i) => i.id === quay.islandId)
+        const port = surveyPassage(scene).ports.find((p) => p.id === quay.islandId)
+        const town = towns.find(
+          (t) => t.part === (quay.islandId === 'smugglers-key' ? 'wharf' : 'market'),
+        )
+        if (!island || !port || !town) throw new Error('Missing port')
+        // Locate the actual edge of the painted boards relative to the berth.
+        const pos = town.geometry.getAttribute('position')
+        let edge = -Infinity
+        for (let i = 0; i < pos.count; i++) {
+          if (Math.abs(pos.getY(i) - QUAY_HEIGHT) < 0.001) edge = Math.max(edge, pos.getX(i))
+        }
+        const sign = Math.sin(jetty.yaw)
+        expect(port.x + sign * edge).toBeCloseTo(quay.x + (sign * QUAY_DEPTH) / 2, 3)
+        expect(quay.quayOffset + QUAY_DEPTH / 2).toBeCloseTo(quay.pierOffset - quay.length / 2)
+        expect(quay.pierOffset + quay.length / 2).toBeCloseTo(jetty.size.z / 2)
+
+        const builder = new IslandBuilder(island)
+        if (quay.islandId === 'smugglers-key') {
+          const light = scene.landmarks.find((l) => l.kind === 'lighthouse')
+          if (!light) throw new Error('Missing lighthouse')
+          builder.addPlateau(
+            { x: light.pos.x - island.pos.x, y: light.pos.z - island.pos.z },
+            landmarkPadRadius(light.kind),
+          )
+        }
+        builder.reserveQuay(quay)
+        const { close, distant } = builder.bakeLevels(props)
+        scope.track(close)
+        scope.track(distant)
+        // Both draw ranges share this buffer. Test whole triangles, including
+        // broad hillside faces whose corners can all fall outside the landing.
+        const vertices = close.getAttribute('position')
+        const clearance = new Box3().setFromCenterAndSize(
+          new Vector3(quay.x - island.pos.x, QUAY_HEIGHT + 8, quay.z - island.pos.z),
+          new Vector3(QUAY_DEPTH, 16, QUAY_WIDTH),
+        )
+        const face = new Triangle()
+        let hits = 0
+        for (let i = 0; i < vertices.count; i += 3) {
+          face.setFromAttributeAndIndices(vertices, i, i + 1, i + 2)
+          if (clearance.intersectsTriangle(face)) hits++
+        }
+        expect(hits, quay.islandId).toBe(0)
+      }
+    } finally {
+      scope.dispose()
+    }
+  })
+
   test('the lighthouse stands at the landward end of the Key pier and faces the water', () => {
     const { landmarks } = createScenarioSpec('open-sea')
     const tower = landmarks.find((l) => l.id === 'key-light')
@@ -237,9 +361,13 @@ describe('The Sailmaker’s Silver waterfronts', () => {
   })
 
   for (const key of [false, true]) {
-    test(`${key ? 'Wharf' : 'Market'} builds as one finite mesh with the flag above the roofline`, () => {
-      const dock = villageModel(key)
+    test(`${key ? 'Wharf' : 'Market'} builds as one finite mesh with the flag above the roofline`, async () => {
+      const scope = new ResourceScope()
       try {
+        const dock = (await readModel('scenery', scope)).find(
+          (p) => p.part === (key ? 'wharf' : 'market'),
+        )?.geometry
+        if (!dock) throw new Error('Missing town')
         const pos = dock.getAttribute('position')
         expect(pos.count).toBeGreaterThan(0)
         for (const attr of ['position', 'normal', 'color']) {
@@ -252,7 +380,7 @@ describe('The Sailmaker’s Silver waterfronts', () => {
         expect(dock.boundingBox?.max.y).toBeLessThan(18)
         expect(dock.groups).toHaveLength(0)
       } finally {
-        dock.dispose()
+        scope.dispose()
       }
     })
   }

@@ -1,3 +1,4 @@
+import { PIER_OVERHANG } from './harbor.ts'
 import { assignShape, factor, maxFactor } from './island-shape.ts'
 import { degToRad, vec3 } from './math.ts'
 import type { Color, ScenarioId, TargetKind, Vec3 } from './types.ts'
@@ -281,7 +282,7 @@ function addSetDressing(spec: ScenarioSpec): void {
     const island = islandById(spec, port.id)
     const baseX =
       island.pos.x + sign * island.radius * factor(island, sign === 1 ? 0 : Math.PI) * 0.8
-    const endX = port.x + sign * 6
+    const endX = port.x + sign * PIER_OVERHANG
     const jetty = new LandmarkSpec()
     jetty.id = sign === 1 ? 'turtle-jetty' : 'key-jetty'
     jetty.kind = 'jetty'

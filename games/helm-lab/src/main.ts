@@ -12,10 +12,11 @@ import {
 } from '@lab/core'
 import { Vector3 } from 'three/webgpu'
 import {
-  isFormaShipPreset,
-  loadShipFormaAssets,
-  preloadCommonFormaAssets,
-} from './assets/forma-assets.ts'
+  disposeAllModelCaches,
+  isModelShipPreset,
+  loadShipModel,
+  preloadCommonModels,
+} from './assets/model-assets.ts'
 import { createHelmAudio } from './audio.ts'
 import {
   computeBenchStats,
@@ -56,6 +57,7 @@ import {
   createHelmView,
   type HelmView,
 } from './view.ts'
+import { disposeIslandMeshCache } from './world/island-builder.ts'
 
 declare const __LAB_BRIDGE__: boolean
 const ENABLE_BRIDGE =
@@ -79,8 +81,8 @@ interface BenchSnapshot {
 }
 
 function resolvePreset(raw: string | null, fallback: string): ShipPresetId {
-  if (raw !== null && isFormaShipPreset(raw)) return raw
-  if (isFormaShipPreset(fallback)) return fallback
+  if (raw !== null && isModelShipPreset(raw)) return raw
+  if (isModelShipPreset(fallback)) return fallback
   return 'sloop'
 }
 
@@ -188,11 +190,11 @@ async function boot(): Promise<void> {
   }
   updateAssetStage()
   await Promise.all([
-    preloadCommonFormaAssets().then(() => {
+    preloadCommonModels().then(() => {
       pendingBootAssets.delete('common GLBs')
       updateAssetStage()
     }),
-    loadShipFormaAssets(currentPreset).then(() => {
+    loadShipModel(currentPreset).then(() => {
       pendingBootAssets.delete(`${currentPreset} GLB`)
       updateAssetStage()
     }),
@@ -411,7 +413,7 @@ async function boot(): Promise<void> {
     const previousGizmos = gizmosVisible
     const previousPlank = plankShading
     try {
-      await loadShipFormaAssets(currentPreset)
+      await loadShipModel(currentPreset)
       view.dispose()
       world.dispose()
       world = await createHelmWorld(nextSeed, currentScenario, tuning)
@@ -1015,7 +1017,7 @@ async function boot(): Promise<void> {
   resolveReady()
 
   const setBenchOptions = (options: BenchOptions): void => {
-    if (options.preset !== undefined && isFormaShipPreset(options.preset)) {
+    if (options.preset !== undefined && isModelShipPreset(options.preset)) {
       currentPreset = options.preset
       Object.assign(tuning, getPresetConfig(options.preset))
     }
@@ -1184,6 +1186,8 @@ async function boot(): Promise<void> {
     world.dispose()
     input.dispose()
     audio.dispose()
+    disposeIslandMeshCache()
+    disposeAllModelCaches()
     labRenderer.dispose()
   })
 }

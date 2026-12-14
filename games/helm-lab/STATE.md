@@ -1,7 +1,27 @@
 # State — helm-lab
 
-- **Phase 16** — Brass-pin touch HUD
+- **Phase 18** — Harbor alignment and landmark clearance
 - **Last verified** on 2026-12-14 in Chromium with WebGPU and WebGL2. Physical phone performance is still unmeasured for this revision.
+
+## Harbor alignment and landmark clearance
+
+See the [model review checklist](MODEL-REVIEW.md) for the before-and-after images, camera offsets, and the checks to repeat after changes to models, islands or berths.
+
+- The narrow jetty now ends at the edge of each wider quay. Both have a deck height of 1.62 m and separate collision boxes. The berth, channel and chart coordinates are unchanged. `src/sim/harbor.ts` supplies the dimensions for the island, visual mesh and physics.
+- The Baku towns have clear landings, adjusted cargo, stays and shopfronts. Stone steps connect the wharf to the lighthouse. The island builder grades the bank under each platform and reserves the area from shore rocks and vegetation. Fort Rock has a deeper tower footing on the exposed cliff side.
+- Checked daylight and night views, both berths with all three ships, the wreck and the fort. Desktop and mobile WebGL2 smoke checks passed with stable geometry and texture counts through three resets. Inspected all six screenshots. The 212 tests include a check for triangle intersections over both quays at both detail levels.
+
+## Baku model library
+
+- The 12 GLBs in `assets/baku/` include the sloop, brigantine, galleon, lighthouse with brass portholes, and jetty with a hanging lantern. The fleet loads one ship at a time.
+- The world scene brings both towns, the fort, wrecks, ferry, traders, wildlife, foliage, markers and props into Blender. Many of these build on the previous shapes. The game still generates the coastline, sea, sail cloth and rigging and animates the moving parts.
+- See `GAME.md` for the export process and `tools/pack_models.py` for the packer. The local archive `exports/helm-lab-baku.zip` contains editable Fleet, Harbor and World scenes, Baku scripts and their inputs.
+
+## Verification for phase 17
+
+- `bun run verify` passed 211 tests. WebGL2 smoke checks held at 102 geometries on desktop and 94 on mobile with 10 textures each through three resets. Inspected all six screenshots and checked both layouts again over the mobile HTTPS link.
+- Checked all three ships under WebGPU with oars deployed and switched between chase and helm views. Reviewed close-ups of the ports and landmarks, then raised the beached wreck to keep its broken deck visible above the sand.
+- Rebuilt and booted the standalone game without the QA bridge. Vite still warns about large chunks.
 
 ## Brass-pin touch HUD
 

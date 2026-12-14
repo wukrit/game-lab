@@ -1,4 +1,4 @@
-// Port of games/helm-lab/forma_layout.gd: the shared layout contract between the Forma-authored
+// Port of games/helm-lab/forma_layout.gd: the shared layout contract between the Baku-authored
 // models and the runtime rig.
 //
 // The .glb hulls are authored at each preset's nominal dimensions. The tuning panel can change
@@ -161,7 +161,7 @@ export interface Quarterdeck {
   readonly z: number
 }
 
-/** The Forma quarterdeck is authored at the preset's nominal length and scaled with the hull Y. */
+/** The Baku quarterdeck is authored at the preset's nominal length and scaled with the hull Y. */
 export function quarterdeck(config: ShipConfig): Quarterdeck {
   const nom = nominalDims(presetId(config))
   const length = Math.max(1, config.hull_length)

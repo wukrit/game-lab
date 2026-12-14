@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { DEFAULT_ELEVATION_DEG, GunnerySystem } from './gunnery.ts'
+import { harborLayout, QUAY_DEPTH, QUAY_HEIGHT, QUAY_WIDTH } from './harbor.ts'
 import { HelmSim } from './helm-sim.ts'
 import { contourPoint, wallSegments } from './island-shape.ts'
 import {
@@ -680,24 +681,27 @@ export class HelmWorld {
   }
 
   private buildLandmarks(): void {
-    // Solid set dressing (the harbour jetty): one static box per landmark flagged `solid`.
+    // The narrow pier and the wider landing share a fixed body.
     for (const landmark of this.scenario.landmarks) {
       if (!landmark.solid) continue
+      const harbor = landmark.kind === 'jetty' ? harborLayout(landmark) : undefined
+      const height = harbor ? LANDMARK_SINK + QUAY_HEIGHT : landmark.size.y
       const body = this.rapierWorld.createRigidBody(
         RAPIER.RigidBodyDesc.fixed()
-          .setTranslation(landmark.pos.x, landmark.size.y * 0.5 - LANDMARK_SINK, landmark.pos.z)
+          .setTranslation(landmark.pos.x, height * 0.5 - LANDMARK_SINK, landmark.pos.z)
           .setRotation(quatFromAxisAngle(vec3(0, 1, 0), landmark.yaw)),
       )
-      this.rapierWorld.createCollider(
-        RAPIER.ColliderDesc.cuboid(
-          landmark.size.x * 0.5,
-          landmark.size.y * 0.5,
-          landmark.size.z * 0.5,
+      const addBox = (width: number, length: number, offset: number) => {
+        this.rapierWorld.createCollider(
+          RAPIER.ColliderDesc.cuboid(width / 2, height / 2, length / 2)
+            .setTranslation(0, 0, offset)
+            .setFriction(HULK_FRICTION)
+            .setRestitution(HULK_RESTITUTION),
+          body,
         )
-          .setFriction(HULK_FRICTION)
-          .setRestitution(HULK_RESTITUTION),
-        body,
-      )
+      }
+      addBox(landmark.size.x, harbor?.length ?? landmark.size.z, harbor?.pierOffset ?? 0)
+      if (harbor) addBox(QUAY_WIDTH, QUAY_DEPTH, harbor.quayOffset)
     }
   }
 

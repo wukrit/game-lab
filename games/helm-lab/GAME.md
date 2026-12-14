@@ -140,15 +140,18 @@ cancels it. While hidden, combat ignores taps, mouse clicks and combat shortcuts
   terrain mesh. Stepped cliffs, clusters of shore rocks, split palm fronds and dune grass share
   one vertex-coloured mesh per island. Beyond 155 m plus the island radius the renderer uses
   simpler foliage and skips the smallest stones. Both levels share the coastline vertices.
-- The three ships, hulk, wreck, lighthouse, fort, jetty and buoys start with `assets/forma/*.glb`.
-  `src/assets/woodwork.ts` fits curved hull trim, bow rails, stern galleries, stairs and lanterns
-  before the loader merges materials. The original hull vertices still locate the rig and oars.
-  The lines supporting the yards turn with the sails around the mast centreline.
-- Each port uses one vertex-coloured mesh built in `src/world/harbor.ts`. Timber shacks,
-  stalls, rigging and flags are modelled directly in the game. The two settlements share
-  a material that lights windows at night and ripples the flags. The Smugglers’ Key lighthouse
-  sits at the inland end of the pier, with its door facing the landing. Its navy swallowtail
-  shows the lighthouse and its beams. Turtle Isle flies a gold sea turtle on green.
+- Baku and Blender supply the static models in `assets/baku/`. The loader in
+  `src/assets/model-assets.ts` reads shared scenery once and loads each ship on demand.
+  Each ship carries its own deck, rails, cabin windows and lamps. The separate
+  `hull__hull` surface locates the rig, oars and bow spray. The game builds cloth grids
+  and rigging to fit the active ship, and the lines supporting the yards turn with the sails.
+- The two ports share a material that lights the painted windows at night and ripples the
+  flags. Smugglers’ Key has a lighthouse with straight columns of round brass portholes.
+  Its door faces the jetty. The navy swallowtail shows the lighthouse and its beams.
+  Turtle Isle flies a gold sea turtle on green. A hanging lantern marks each landing.
+- The Baku library also supplies the ferry, traders, sea marks, target props, wildlife,
+  palms and other shore props. The island builder places four variants each of palms
+  and shrubs and reuses the same variant at both viewing distances.
 - `src/assets/weather-maps.ts` bakes a tile shared by the sea, shoals and wake, plus a cylindrical
   cloud bank. Each scene owns its GPU textures and reuses the same seeded source pixels.
 - The fleet shares ivory canvas and a compass rose. The sloop flies red stripes, the brigantine
@@ -203,13 +206,28 @@ The checked-in MP3s are ready to play. To change the sound design, run
 `python tools/score.py` or `python tools/foley.py` from the game folder with NumPy, SciPy
 and FFmpeg installed. The latter also updates the timings in `src/foley.ts`.
 
+## Editing the models
+
+The game loads the checked-in GLBs directly. To change a model, edit its authoring
+scene in Baku or import the corresponding GLB into an empty Baku session. Use metres,
+Blender +Z up and +Y forward. Export a collection at its game origin as a static GLB.
+Keep each object name in the form `part__surface`. The loader maps that suffix to a
+game material or reads linear RGB from the vertex paint. Preserve the original pivots
+on fittings, the flag reach and the single hull mesh on each player ship.
+
+From the game folder, run `python3 tools/pack_models.py <raw-export-directory>` with
+the changed files, using the same filenames as in `assets/baku/`. The tool repacks
+positions and paint, strips flat normals and updates the manifest. The game computes
+face normals after expanding indices. Use this only for static flat-shaded meshes.
+Use the [model review checklist](MODEL-REVIEW.md) for the harbor and cliff reference views,
+ship clearance checks and regression tests.
+
 ## Non-Goals (Explicit Cuts for v2)
 
 - No player hull damage/sinking or enemy AI ships firing back.
 - No multiplayer, crew NPCs, economy/trading, mid-voyage saves, or open-world streaming.
 - No 3D wind ribbons or masthead camera.
-- No third-party or hand-edited 3D models. Rebuild the artwork from the local Forma assets
-  and procedural geometry in the game source.
+- No externally hosted model dependencies. All meshes ship with the game.
 
 ## QA Scenarios (`window.__GAME__.reset({ seed, scenario })`)
 

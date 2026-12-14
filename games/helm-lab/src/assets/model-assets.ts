@@ -1,16 +1,9 @@
-// Port of games/helm-lab/forma_assets.gd: the loader for the Forma-authored helm-lab models.
+// Baku exports use <part>__<material> names. Geometry is in game coordinates after
+// glTF import. Keep color on painted props and reconstruct flat normals after
+// expanding indices. The ship's trim, gallery and lights are already in its GLB.
 //
-// Every `.glb` under `assets/forma` is a Forma scene whose MeshInstance nodes are named
-// `<part>__<material>`. The runtime flattens each scene once, merges static parts by material
-// so a ship with 80 authored details still costs one draw per material, and keeps the merged
-// geometries in module-level caches shared by every ship build, ship swap and reset.
-//
-// Loading is asynchronous and explicit, because navigating the seven common scenes and the
-// three (large, lazy) ship scenes at boot would waste boot time and memory:
-//
-//   await preloadCommonFormaAssets()            // fittings, fort, hulk, island_props, jetty,
-//                                               // lighthouse, wreck — fetched in parallel
-//   await loadShipFormaAssets(config.preset)    // only this preset's ship_<preset>.glb
+//   await preloadCommonModels()           // shared scenery and rig components
+//   await loadShipModel(config.preset)    // only the selected ship
 //
 // After those resolve, the synchronous getters below are safe. They throw a descriptive error
 // when asked for an asset that has not loaded yet rather than returning a misleading empty map.
@@ -23,7 +16,7 @@
 // geometries in a per-reset `ResourceScope`, must not mutate their attributes/index, and must
 // not call `geometry.dispose()` for any reason. Per-reset scopes should only track geometries
 // (and materials) they build themselves, such as a merged island terrain mesh that bakes the
-// island-prop parts. `disposeAllFormaCaches()` is the only owner-side release, intended for a
+// island-prop parts. `disposeAllModelCaches()` is the only owner-side release, intended for a
 // full page/app teardown (or hot-reload) and never for an in-game reset.
 // ---------------------------------------------------------------------------------------------
 
@@ -31,22 +24,23 @@ import { ResourceScope } from '@lab/core'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { BufferGeometry, Matrix4, Mesh, Object3D } from 'three/webgpu'
-import fittingsUrl from '../../assets/forma/fittings.glb?url'
-import fortUrl from '../../assets/forma/fort.glb?url'
-import hulkUrl from '../../assets/forma/hulk.glb?url'
-import islandPropsUrl from '../../assets/forma/island_props.glb?url'
-import jettyUrl from '../../assets/forma/jetty.glb?url'
-import lighthouseUrl from '../../assets/forma/lighthouse.glb?url'
-import shipBrigantineUrl from '../../assets/forma/ship_brigantine.glb?url'
-import shipGalleonUrl from '../../assets/forma/ship_galleon.glb?url'
-import shipSloopUrl from '../../assets/forma/ship_sloop.glb?url'
-import wreckUrl from '../../assets/forma/wreck.glb?url'
+import fittingsUrl from '../../assets/baku/fittings.glb?url'
+import fortUrl from '../../assets/baku/fort.glb?url'
+import hulkUrl from '../../assets/baku/hulk.glb?url'
+import islandPropsUrl from '../../assets/baku/island_props.glb?url'
+import jettyUrl from '../../assets/baku/jetty.glb?url'
+import lighthouseUrl from '../../assets/baku/lighthouse.glb?url'
+import sceneryUrl from '../../assets/baku/scenery.glb?url'
+import shipBrigantineUrl from '../../assets/baku/ship_brigantine.glb?url'
+import shipGalleonUrl from '../../assets/baku/ship_galleon.glb?url'
+import shipSloopUrl from '../../assets/baku/ship_sloop.glb?url'
+import targetsUrl from '../../assets/baku/targets.glb?url'
+import wreckUrl from '../../assets/baku/wreck.glb?url'
 import type { ShipPresetId } from '../sim/types.ts'
-import { dressFormaModel } from './woodwork.ts'
 
-export type FormaShipPreset = ShipPresetId
+export type ModelShipPreset = ShipPresetId
 
-export const COMMON_FORMA_ASSET_KEYS = [
+export const COMMON_MODEL_KEYS = [
   'fittings',
   'fort',
   'hulk',
@@ -54,24 +48,26 @@ export const COMMON_FORMA_ASSET_KEYS = [
   'jetty',
   'lighthouse',
   'wreck',
+  'scenery',
+  'targets',
 ] as const
 
-export type FormaCommonAssetKey = (typeof COMMON_FORMA_ASSET_KEYS)[number]
-export type FormaAssetKey = FormaCommonAssetKey | FormaShipPreset
+export type CommonModelKey = (typeof COMMON_MODEL_KEYS)[number]
+export type ModelKey = CommonModelKey | ModelShipPreset
 
 /** One authored mesh, already baked into the asset's model space. */
-export interface FormaPart {
+export interface ModelPart {
   /** Authored node name, e.g. `hull__hull` or `wheel_rim__trim`. */
   readonly name: string
   /** Prefix before the first `__`. */
   readonly part: string
   /** Suffix after the first `__` (the cel material key), or '' for unnamed nodes. */
   readonly material: string
-  /** Non-indexed copy carrying only `position` + `normal`; cache-owned, never dispose it. */
+  /** Non-indexed copy with positions, normals and optional vertex paint; cache-owned, never dispose it. */
   readonly geometry: BufferGeometry
 }
 
-const FORMA_URLS: Record<FormaAssetKey, string> = {
+const MODEL_URLS: Record<ModelKey, string> = {
   fittings: fittingsUrl,
   fort: fortUrl,
   hulk: hulkUrl,
@@ -79,6 +75,8 @@ const FORMA_URLS: Record<FormaAssetKey, string> = {
   jetty: jettyUrl,
   lighthouse: lighthouseUrl,
   wreck: wreckUrl,
+  scenery: sceneryUrl,
+  targets: targetsUrl,
   sloop: shipSloopUrl,
   brigantine: shipBrigantineUrl,
   galleon: shipGalleonUrl,
@@ -87,17 +85,17 @@ const FORMA_URLS: Record<FormaAssetKey, string> = {
 const gltfLoader = new GLTFLoader()
 
 /** Flattened parts per authored scene; survives every reset and ship rebuild. */
-const _partsCache = new Map<FormaAssetKey, readonly FormaPart[]>()
+const _partsCache = new Map<ModelKey, readonly ModelPart[]>()
 /** Merged material groups keyed by `<asset>|<prefix>`; survives every reset. */
 const _mergeCache = new Map<string, Map<string, BufferGeometry>>()
 /** Single-geometry fitting merges keyed by prefix (oars, yards, ...). */
 const _fittingCache = new Map<string, BufferGeometry | null>()
 /** Merged `hull__hull` positions keyed by ship preset. */
-const _hullVertCache = new Map<FormaShipPreset, Float32Array>()
+const _hullVertCache = new Map<ModelShipPreset, Float32Array>()
 /** In-flight lazy ship loads, so asking for the same preset twice never fetches twice. */
-const _shipLoadPromises = new Map<FormaShipPreset, Promise<readonly FormaPart[]>>()
+const _shipLoadPromises = new Map<ModelShipPreset, Promise<readonly ModelPart[]>>()
 
-/** Bumped by `disposeAllFormaCaches` so a load that finishes afterwards cannot refill a dead cache. */
+/** Bumped by `disposeAllModelCaches` so a load that finishes afterwards cannot refill a dead cache. */
 let _cacheEpoch = 0
 let _commonLoadPromise: Promise<void> | null = null
 const EMPTY_HULL_VERTICES = new Float32Array(0)
@@ -112,24 +110,24 @@ export function partOf(nodeName: string): string {
   return at < 0 ? nodeName : nodeName.slice(0, at)
 }
 
-export function isFormaShipPreset(value: string): value is FormaShipPreset {
+export function isModelShipPreset(value: string): value is ModelShipPreset {
   return value === 'sloop' || value === 'brigantine' || value === 'galleon'
 }
 
-export function isFormaAssetLoaded(assetKey: FormaAssetKey): boolean {
+export function isModelLoaded(assetKey: ModelKey): boolean {
   return _partsCache.has(assetKey)
 }
 
 /**
- * Fetch and flatten the seven scenes every helm-lab build needs. Safe to call repeatedly:
+ * Fetch and flatten the shared scenes every helm-lab build needs. Safe to call repeatedly:
  * concurrent calls share one promise and a completed preload resolves immediately.
  */
-export function preloadCommonFormaAssets(): Promise<void> {
+export function preloadCommonModels(): Promise<void> {
   if (_commonLoadPromise !== null) return _commonLoadPromise
   const epoch = _cacheEpoch
-  const promise = Promise.all(
-    COMMON_FORMA_ASSET_KEYS.map((key) => loadAssetParts(key, epoch)),
-  ).then(() => undefined)
+  const promise = Promise.all(COMMON_MODEL_KEYS.map((key) => loadAssetParts(key, epoch))).then(
+    () => undefined,
+  )
   _commonLoadPromise = promise
   // A failed load may be retried (offline asset, transient fetch error); do not memoise failure.
   void promise.catch(() => {
@@ -142,7 +140,7 @@ export function preloadCommonFormaAssets(): Promise<void> {
  * Lazy-load one ship preset. Only the requested `ship_<preset>.glb` is ever fetched/parsed, and
  * a second request for the same preset joins the first in-flight promise.
  */
-export function loadShipFormaAssets(preset: FormaShipPreset): Promise<readonly FormaPart[]> {
+export function loadShipModel(preset: ModelShipPreset): Promise<readonly ModelPart[]> {
   const cached = _partsCache.get(preset)
   if (cached !== undefined) return Promise.resolve(cached)
   const pending = _shipLoadPromises.get(preset)
@@ -165,15 +163,14 @@ export function loadShipFormaAssets(preset: FormaShipPreset): Promise<readonly F
 /**
  * Walk a glTF scene and return one flattened part per Mesh. Each part's geometry is a clone
  * baked into the scene's model space (the accumulated world matrix, including any node
- * translation / rotation / scale), converted to non-indexed triangles and stripped down to
- * `position` + `normal`, so every geometry in a merge is compatible and `mergeGeometries` can
- * never reject the batch. Missing or malformed normals are recomputed.
+ * translation / rotation / scale), converted to non-indexed triangles and stripped of unused attributes.
+ * Each material must use the same attribute layout across its parts. Missing or malformed normals are recomputed.
  *
  * The source scene is left untouched; the caller owns and may dispose it afterwards.
  */
-export function flattenGltfParts(root: Object3D): FormaPart[] {
+export function flattenGltfParts(root: Object3D): ModelPart[] {
   root.updateMatrixWorld(true)
-  const parts: FormaPart[] = []
+  const parts: ModelPart[] = []
   root.traverse((node) => {
     const mesh = node as Mesh
     if (mesh.isMesh !== true) return
@@ -193,10 +190,10 @@ export function flattenGltfParts(root: Object3D): FormaPart[] {
  * All parts of an authored asset merged per material suffix. `prefixFilter` keeps only node
  * names that start with it (e.g. `'buoy_slalom_'`). The returned map and its geometries are
  * permanent cache entries: READ-ONLY — never dispose or mutate them (see the module header).
- * The asset must have finished loading (`preloadCommonFormaAssets` / `loadShipFormaAssets`).
+ * The asset must have finished loading (`preloadCommonModels` / `loadShipModel`).
  */
 export function getMergedGroups(
-  assetKey: FormaAssetKey,
+  assetKey: ModelKey,
   prefixFilter = '',
 ): Map<string, BufferGeometry> {
   const cacheKey = `${assetKey}|${prefixFilter}`
@@ -247,7 +244,7 @@ export function getMergedFitting(prefix: string): BufferGeometry | null {
  * flattened to a `Float32Array` of xyz triples. Used for runtime hull-surface queries such as
  * oar-port rings and bow-spray seats. READ-ONLY: never mutate the returned array.
  */
-export function getHullVertices(preset: FormaShipPreset): Float32Array {
+export function getHullVertices(preset: ModelShipPreset): Float32Array {
   const cached = _hullVertCache.get(preset)
   if (cached !== undefined) return cached
 
@@ -278,7 +275,7 @@ export function getHullVertices(preset: FormaShipPreset): Float32Array {
  * flattened into model space so `island-builder.ts` can bake copies straight into each island's
  * vertex-coloured mesh. READ-ONLY cache entries; do not dispose them.
  */
-export function getIslandPropParts(): readonly FormaPart[] {
+export function getIslandPropParts(): readonly ModelPart[] {
   return requireParts('island_props')
 }
 
@@ -287,7 +284,7 @@ export function getIslandPropParts(): readonly FormaPart[] {
  * copy, and invalidates any load still in flight. Never call this from a reset while the scene
  * still uses these buffers — the normal reset path deliberately reuses them forever.
  */
-export function disposeAllFormaCaches(): void {
+export function disposeAllModelCaches(): void {
   _cacheEpoch += 1
   _commonLoadPromise = null
   _shipLoadPromises.clear()
@@ -308,58 +305,69 @@ export function disposeAllFormaCaches(): void {
   _hullVertCache.clear()
 }
 
-async function loadAssetParts(
-  assetKey: FormaAssetKey,
-  epoch: number,
-): Promise<readonly FormaPart[]> {
+async function loadAssetParts(assetKey: ModelKey, epoch: number): Promise<readonly ModelPart[]> {
   const cached = _partsCache.get(assetKey)
   if (cached !== undefined) return cached
 
-  const gltf = await gltfLoader.loadAsync(FORMA_URLS[assetKey])
+  const gltf = await gltfLoader.loadAsync(MODEL_URLS[assetKey])
   // The flattened parts are clones; the source scene's GPU-free buffers/materials/textures are
   // released immediately by a throwaway scope.
   const scope = new ResourceScope()
   scope.trackObject(gltf.scene)
-  let parts: FormaPart[]
+  let parts: ModelPart[]
   try {
     parts = flattenGltfParts(gltf.scene)
-    dressFormaModel(assetKey, parts)
   } finally {
     scope.dispose()
   }
 
   if (epoch !== _cacheEpoch) {
     for (const part of parts) part.geometry.dispose()
-    throw new Error(`forma-assets: cache was disposed while '${assetKey}' was loading`)
+    throw new Error(`model-assets: cache was disposed while '${assetKey}' was loading`)
   }
   _partsCache.set(assetKey, parts)
   return parts
 }
 
-function requireParts(assetKey: FormaAssetKey): readonly FormaPart[] {
+type SceneryId =
+  | 'gull'
+  | 'trader'
+  | 'dolphin'
+  | 'wharf'
+  | 'market'
+  | 'ferry'
+  | 'lantern'
+  | 'bottle'
+  | 'float'
+  | 'glints'
+  | 'sweep'
+
+/** The caller owns this copy. In particular, oar length varies with the active rig. */
+export function copyScenery(id: SceneryId): BufferGeometry {
+  const model = requireParts('scenery').find((p) => p.part === id)
+  if (!model) throw new Error(`Missing scenery model ${id}`)
+  return model.geometry.clone()
+}
+
+function requireParts(assetKey: ModelKey): readonly ModelPart[] {
   const parts = _partsCache.get(assetKey)
   if (parts === undefined) {
     throw new Error(
-      `forma-assets: '${assetKey}' is not loaded yet; await preloadCommonFormaAssets() or ` +
-        `loadShipFormaAssets('${assetKey}') before reading it`,
+      `model-assets: '${assetKey}' is not loaded yet; await preloadCommonModels() or ` +
+        `loadShipModel('${assetKey}') before reading it`,
     )
   }
   return parts
 }
 
-/**
- * Clone + bake one authored geometry. Non-indexed output, exactly two float attributes, no
- * morph targets and no groups: all of the conditions `mergeGeometries` insists on.
- */
+// A painted mesh carries RGB in addition to the shared position and normal layout.
 function bakeGeometry(source: BufferGeometry, matrix: Matrix4): BufferGeometry | null {
   if (source.getAttribute('position') === undefined) return null
   const geometry = source.index === null ? source.clone() : source.toNonIndexed()
   geometry.applyMatrix4(matrix)
 
-  // The cel look is procedural, so authored UVs, vertex colours and tangents are unused.
-  // Dropping everything but position/normal is what keeps every merge compatible.
   for (const name of Object.keys(geometry.attributes)) {
-    if (name !== 'position' && name !== 'normal') geometry.deleteAttribute(name)
+    if (name !== 'position' && name !== 'normal' && name !== 'color') geometry.deleteAttribute(name)
   }
   geometry.morphAttributes = {}
   geometry.clearGroups()
@@ -397,8 +405,8 @@ function mergePartGeometries(geometries: BufferGeometry[], label: string): Buffe
   const merged = mergeGeometries(geometries, false) as BufferGeometry | null
   if (merged === null) {
     throw new Error(
-      `forma-assets: mergeGeometries failed for '${label}' (${geometries.length} parts); ` +
-        'a baked geometry was not non-indexed position+normal',
+      `model-assets: mergeGeometries failed for '${label}' (${geometries.length} parts); ` +
+        'inconsistent attributes within one material group',
     )
   }
   return merged

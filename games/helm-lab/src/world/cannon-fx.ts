@@ -17,7 +17,7 @@
 // `advance()` runs once per fixed simulation tick (deterministic); `sync()` is free to run at the
 // rendered frame rate and only reads the stored pool state. Every geometry, material and
 // `InstancedMesh` this module creates is tracked in the passed `ResourceScope`, so a 3x reset
-// frees exactly its own GPU memory and leaves the shared Forma caches untouched.
+// frees exactly its own GPU memory and leaves the shared Baku caches untouched.
 //
 // The aiming band samples the same `sampleFast()` Gerstner field as the ocean, buoyancy and wake,
 // so the ribbon hugs the real swell instead of hovering over it. Its shader is branchless and

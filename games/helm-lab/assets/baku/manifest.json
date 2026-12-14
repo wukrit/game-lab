@@ -1,0 +1,50 @@
+{
+  "fittings.glb": {
+    "bytes": 146372,
+    "sha256": "d3d8bdd108a41a32679f4c3a31b6994e97a90277fb08beee06295c814c2ab2a0"
+  },
+  "fort.glb": {
+    "bytes": 60996,
+    "sha256": "cc8c693d579863c1ae70fc03650601bfa0ae5d67f4889677b6b9ae8b8d64bb3e"
+  },
+  "hulk.glb": {
+    "bytes": 36332,
+    "sha256": "2986c21467c70fa5d882bad70b2291a5968422dc63f6a30e4ac40956e48ec8ca"
+  },
+  "island_props.glb": {
+    "bytes": 227744,
+    "sha256": "65e9c74561ed40685fc8593fc1d8491441cd30173c8d509bd022127f3e62bca0"
+  },
+  "jetty.glb": {
+    "bytes": 50400,
+    "sha256": "23e224e4f114f22142e6c855d004e317a78f7677e93382393bd12d201236df34"
+  },
+  "lighthouse.glb": {
+    "bytes": 79348,
+    "sha256": "e7965eb14f3f0eb9f968901ebed565d92f59d7eb79a97d04bb0d668129ad8ad2"
+  },
+  "scenery.glb": {
+    "bytes": 373828,
+    "sha256": "9b3891bab125f51d80d93a436acfb56b5c7c3116d480df84ec89a047b4b4aafb"
+  },
+  "ship_brigantine.glb": {
+    "bytes": 235996,
+    "sha256": "831e1b0a415d919efc4a62464df05247661c88471f98e5d5f3f1c579f4f1b3a6"
+  },
+  "ship_galleon.glb": {
+    "bytes": 253488,
+    "sha256": "967b0d879138fb7dea1c6114260a72e95fc00158537461cbe368bf6913d136bb"
+  },
+  "ship_sloop.glb": {
+    "bytes": 214820,
+    "sha256": "1fce97962abed92492148c990f5b1269ebfe1ab167c75d015fb8dc3281155146"
+  },
+  "targets.glb": {
+    "bytes": 192380,
+    "sha256": "3ef1b331e697501d4d8266a8db1537df16d23baed3341ebaab9ff1b3ae3f6ca5"
+  },
+  "wreck.glb": {
+    "bytes": 46824,
+    "sha256": "73108416ea288a7412bbd65cc1117eeb821bce08879b897a8149f1502c879bfa"
+  }
+}

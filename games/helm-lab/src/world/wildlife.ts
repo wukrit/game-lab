@@ -20,6 +20,7 @@ import {
   type Scene,
   type Vector3,
 } from 'three/webgpu'
+import { copyScenery } from '../assets/model-assets.ts'
 import type { Atmosphere } from '../shaders/atmosphere.ts'
 import { createSurfaceFog } from '../shaders/fog.ts'
 import { contourPoint, wallSegments } from '../sim/island-shape.ts'
@@ -29,7 +30,6 @@ import { WaveSample } from '../sim/types.ts'
 import { dir, omega, sampleFast, waveNumber, wrapTime } from '../sim/waves.ts'
 import { unitHash } from '../sim/weather.ts'
 import type { HelmWorld } from '../sim/world.ts'
-import { dolphinModel, gullModel, traderModel } from './life-models.ts'
 
 const TAU = 2 * Math.PI
 export function createWildlife(
@@ -57,9 +57,9 @@ export function createWildlife(
     return mesh
   }
   type Batch = ReturnType<typeof batch>
-  const gulls = batch(gullModel(), Math.max(1, scenario.islands.length * 5))
-  const traders = batch(traderModel(), 4)
-  const pod = batch(dolphinModel(), 3)
+  const gulls = batch(copyScenery('gull'), Math.max(1, scenario.islands.length * 5))
+  const traders = batch(copyScenery('trader'), 4)
+  const pod = batch(copyScenery('dolphin'), 3)
   // Keep the pale stripe legible when the animal crests in the hull shadow.
   pod.material.emissiveNode = vec3(0.011, 0.04, 0.061).mul(air.night.mul(-0.7).add(1))
   const spray = batch(new OctahedronGeometry(1), 320, true)

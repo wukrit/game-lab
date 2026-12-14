@@ -1,7 +1,7 @@
-// Helm Lab Three.js r187 WebGPU/TSL view: the scene, lighting, ocean, archipelago, Forma ships,
+// Helm Lab Three.js r187 WebGPU/TSL view: the scene, lighting, ocean, archipelago, Baku ships,
 // sails, pennants, wake, oars, debug gizmos and camera rig.
 //
-// Ownership contract (see assets/forma-assets.ts, world/island-builder.ts and
+// Ownership contract (see assets/model-assets.ts, world/island-builder.ts and
 // world/ocean-surface.ts): geometries returned by the shared caches are permanent and are NEVER
 // disposed by a view. Only this view's own geometries (sky dome, sail cloths, rigging) and all of
 // this view's materials live in its ResourceScope, plus the wake/oars/light handles that own GPU
@@ -37,11 +37,20 @@ import {
   Vector3,
 } from 'three/webgpu'
 import {
-  type FormaAssetKey,
+  buildHeadsailGeometry,
+  buildHeadsails,
+  buildPennantGeometry,
+  buildSquareSailGeometry,
+  type HeadsailSpec,
+  headsailSideForWind,
+} from './assets/headsail-layout.ts'
+import {
   getHullVertices,
   getMergedFitting,
   getMergedGroups,
-} from './assets/forma-assets.ts'
+  type ModelKey,
+} from './assets/model-assets.ts'
+import { accent, bandA, bandB, emission, headsails, SAIL_CANVAS } from './assets/sail-palette.ts'
 import {
   bowSprayAnchor,
   bowspritTip,
@@ -56,16 +65,7 @@ import {
   rudderTransform,
   sweepHalfWidth,
   wheelPivot,
-} from './assets/forma-layout.ts'
-import {
-  buildHeadsailGeometry,
-  buildHeadsails,
-  buildPennantGeometry,
-  buildSquareSailGeometry,
-  type HeadsailSpec,
-  headsailSideForWind,
-} from './assets/headsail-layout.ts'
-import { accent, bandA, bandB, emission, headsails, SAIL_CANVAS } from './assets/sail-palette.ts'
+} from './assets/ship-layout.ts'
 import { createWeatherMaps } from './assets/weather-maps.ts'
 import { CAMERA_PRESETS, type CameraPreset, HelmCameraRig } from './camera.ts'
 import { createHelmDebugGizmos } from './debug-gizmos.ts'
@@ -88,6 +88,7 @@ import { createSailMaterial, type SailMaterial } from './shaders/sail.ts'
 import { createSkyMaterial } from './shaders/sky.ts'
 import { createStarChart } from './shaders/stars.ts'
 import { createWakeMaterial } from './shaders/wake.ts'
+import { harborLayout, QUAY_HEIGHT } from './sim/harbor.ts'
 import { normalizedDistance } from './sim/island-shape.ts'
 import { clamp, moveToward, radToDeg, smoothstep } from './sim/math.ts'
 import type { BroadsideSide, ShipPresetId, Telemetry } from './sim/types.ts'
@@ -187,7 +188,7 @@ const PLANKED_MATERIALS = new Set([
   'timber',
 ])
 
-const FORMA_ALBEDO: Record<string, string> = {
+const MODEL_ALBEDO: Record<string, string> = {
   hull: '#9a6a37',
   timber: '#854629',
   deck_light: '#dfad70',
@@ -300,7 +301,7 @@ function plankProfile(materialName: string, shipLength: number): PlankProfile {
   }
 }
 
-interface FormaMaterialOptions {
+interface ModelMaterialOptions {
   colorOverride?: string
   applyPlanks?: boolean
   shipLength?: number
@@ -351,7 +352,7 @@ function linearFromSrgb(r: number, g: number, b: number): Color {
 
 /**
  * Build the complete helm-lab view for one `HelmWorld`. The caller owns the result and must
- * `dispose()` it before dropping the world. All shared Forma / island / ocean geometries stay
+ * `dispose()` it before dropping the world. All shared Baku / island / ocean geometries stay
  * alive across resets by design.
  */
 export function createHelmView(world: HelmWorld, options: HelmViewOptions): HelmView {
@@ -382,7 +383,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
 
   const trackMaterial = (material: Material): Material => scope.trackMaterial(material)
 
-  const formaMaterial = (materialName: string, opts: FormaMaterialOptions = {}): Material => {
+  const modelMaterial = (materialName: string, opts: ModelMaterialOptions = {}): Material => {
     if (materialName === 'lamp') {
       const key = 'lamp'
       const cached = materialCache.get(key)
@@ -396,7 +397,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
 
     const baseColor =
       opts.colorOverride ??
-      (materialName === 'accent' ? accent(selectedPreset) : FORMA_ALBEDO[materialName]) ??
+      (materialName === 'accent' ? accent(selectedPreset) : MODEL_ALBEDO[materialName]) ??
       '#b8b8b8'
     const applyPlanks = opts.applyPlanks === true && PLANKED_MATERIALS.has(materialName)
     const profile = plankProfile(materialName, opts.shipLength ?? length)
@@ -541,7 +542,11 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
   const builders = scenario.islands.map((island) => new IslandBuilder(island))
   const pads = new Map<string, number>()
   for (const landmark of scenario.landmarks) {
-    if (landmark.kind === 'jetty') continue
+    if (landmark.kind === 'jetty') {
+      const harbor = harborLayout(landmark)
+      builders.find((b) => b.island.id === harbor.islandId)?.reserveQuay(harbor)
+      continue
+    }
     const index = scenario.islands.findIndex(
       (island) =>
         normalizedDistance(island, landmark.pos.x, landmark.pos.z) <= island.radius * 1.05,
@@ -594,9 +599,9 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
     parent.add(inkMesh)
   }
 
-  const addFormaModel = (
+  const addModel = (
     parent: Object3D,
-    assetKey: FormaAssetKey,
+    assetKey: ModelKey,
     modelOptions: {
       scale?: Vector3
       position?: Vector3
@@ -613,8 +618,8 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
       const surface = wood ? (materialName.endsWith('_deck') ? 'deck_dark' : 'hull') : materialName
       const mesh = new Mesh(
         geometry,
-        formaMaterial(surface, {
-          colorOverride: FORMA_ALBEDO[materialName],
+        modelMaterial(surface, {
+          colorOverride: MODEL_ALBEDO[materialName],
           applyPlanks: true,
           shipLength: 16,
         }),
@@ -638,17 +643,20 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
     root.rotation.y = landmark.yaw
     scene.add(root)
     if (landmark.kind === 'lighthouse') {
-      addFormaModel(root, 'lighthouse')
+      addModel(root, 'lighthouse')
       weatherFx.lighthouse(root)
     } else if (landmark.kind === 'fort') {
-      addFormaModel(root, 'fort')
+      addModel(root, 'fort')
     } else if (landmark.kind === 'jetty') {
-      addFormaModel(root, 'jetty', {
-        scale: new Vector3(landmark.size.x / 4.2, 1, landmark.size.z / 30),
+      const { length, pierOffset } = harborLayout(landmark)
+      // The 30 m Baku jetty has a 1.19 m deck and its lantern at local +Z.
+      addModel(root, 'jetty', {
+        position: new Vector3(0, QUAY_HEIGHT - 1.19, pierOffset),
+        scale: new Vector3(landmark.size.x / 4.2, 1, length / 30),
       })
     } else if (landmark.kind === 'wreck-beached') {
-      addFormaModel(root, 'wreck', {
-        position: new Vector3(0, -0.9, 0),
+      addModel(root, 'wreck', {
+        position: new Vector3(0, -0.36, 0),
         rotation: new Vector3(0.12, 0, 0.62),
         ink: true,
       })
@@ -659,7 +667,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
   hulkRoot.position.set(scenario.hulk.pos.x, scenario.hulk.pos.y, scenario.hulk.pos.z)
   hulkRoot.rotation.set(0, scenario.hulk.yaw, 0.17)
   scene.add(hulkRoot)
-  addFormaModel(hulkRoot, 'hulk', {
+  addModel(hulkRoot, 'hulk', {
     position: new Vector3(0, -0.35, 0),
     ink: true,
   })
@@ -721,7 +729,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
                 shininess: 20,
               }).material,
             )
-          : formaMaterial(materialName)
+          : modelMaterial(materialName)
       const mesh = new InstancedMesh(geometry, material, indices.length)
       mesh.name = `Buoys_${prefix}${materialName}`
       mesh.castShadow = false
@@ -775,7 +783,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
   const palette = PRESET_HULL_PALETTE[selectedPreset] ?? {}
   const shipGroups = getMergedGroups(selectedPreset)
   for (const [materialName, geometry] of shipGroups) {
-    const material = formaMaterial(materialName, {
+    const material = modelMaterial(materialName, {
       applyPlanks: PLANKED_MATERIALS.has(materialName),
       shipLength: length,
       colorOverride: palette[materialName],
@@ -803,7 +811,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
   wheelSpin.scale.setScalar(wheelScale)
   wheelPivotNode.add(wheelSpin)
   for (const [materialName, geometry] of getMergedGroups('fittings', 'wheel_')) {
-    const mesh = new Mesh(geometry, formaMaterial(materialName))
+    const mesh = new Mesh(geometry, modelMaterial(materialName))
     mesh.castShadow = false
     wheelSpin.add(mesh)
   }
@@ -813,7 +821,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
   helmStand.scale.set(wheelScale, wheelScale, hubReach / 0.95)
   wheelPivotNode.add(helmStand)
   for (const [materialName, geometry] of getMergedGroups('fittings', 'helmstand_')) {
-    const mesh = new Mesh(geometry, formaMaterial(materialName))
+    const mesh = new Mesh(geometry, modelMaterial(materialName))
     mesh.castShadow = false
     helmStand.add(mesh)
   }
@@ -822,8 +830,8 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
   const rudderNode = new Group()
   rudderNode.position.copy(rudderTransformSpec.position)
   shipRoot.add(rudderNode)
-  for (const [materialName, geometry] of getMergedGroups('fittings', 'rudder_')) {
-    const mesh = new Mesh(geometry, formaMaterial(materialName))
+  for (const [materialName, geometry] of getMergedGroups('fittings', 'rudder__')) {
+    const mesh = new Mesh(geometry, modelMaterial(materialName))
     mesh.scale.copy(rudderTransformSpec.scale)
     mesh.castShadow = false
     rudderNode.add(mesh)
@@ -833,7 +841,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
   gudgeon.position.copy(rudderTransformSpec.position)
   shipRoot.add(gudgeon)
   for (const [materialName, geometry] of getMergedGroups('fittings', 'rudder_gudgeon_')) {
-    const mesh = new Mesh(geometry, formaMaterial(materialName))
+    const mesh = new Mesh(geometry, modelMaterial(materialName))
     mesh.castShadow = false
     gudgeon.add(mesh)
   }
@@ -866,7 +874,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
     castsShadow: boolean,
   ): void => {
     for (const [materialName, geometry] of getMergedGroups('fittings', prefix)) {
-      const mesh = new Mesh(geometry, formaMaterial(materialName))
+      const mesh = new Mesh(geometry, modelMaterial(materialName))
       mesh.position.copy(position)
       mesh.scale.copy(scale)
       mesh.castShadow = castsShadow
@@ -954,7 +962,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
       yardPivots.push(pivot)
 
       if (yardGeometry !== null) {
-        const yard = new Mesh(yardGeometry, formaMaterial('mast_wood'))
+        const yard = new Mesh(yardGeometry, modelMaterial('mast_wood'))
         yard.scale.set((sailWidth * 1.16) / 1.06, 1, 1)
         yard.position.z = yardOffset
         yard.castShadow = true
@@ -969,7 +977,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
             radius: 0.0135,
           })),
         )
-        if (lifts) pivot.add(new Mesh(scope.track(lifts), formaMaterial('port_dark')))
+        if (lifts) pivot.add(new Mesh(scope.track(lifts), modelMaterial('port_dark')))
       }
 
       const sail = new Mesh(sailGeometry, tier === 0 ? sailMaterial.material : topsail.material)
@@ -1106,7 +1114,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
   const riggingGeometry = buildRiggingGeometry(rigSegments)
   if (riggingGeometry !== null) {
     scope.track(riggingGeometry)
-    const rigging = new Mesh(riggingGeometry, formaMaterial('port_dark'))
+    const rigging = new Mesh(riggingGeometry, modelMaterial('port_dark'))
     rigging.castShadow = false
     rigging.receiveShadow = true
     shipRoot.add(rigging)

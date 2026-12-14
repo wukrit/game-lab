@@ -1,15 +1,6 @@
-// Track A2: thematic pirate-archipelago target props for Helm Lab.
-//
-// The sim owns hit points and destruction timing; this module owns the three-dimensional
-// presentation. Each target kind is a small, hand-assembled prop (weathered raft, powder-keg
-// cradle, coastal lookout, shore battery, and a bullseye lashed above the derelict hulk) built
-// from a handful of shared procedural geometries. Every surface uses `createCelMaterial`, so the
-// targets inherit Helm Lab's exact four-band sun ramp, linear-depth fog and shared shader
-// program — no extra material variants, no baked colour literals.
-//
-// The `hulk` kind deliberately does not rebuild the derelict hull (view.ts already places that
-// authored model); it only adds the unmistakable red-and-white bullseye board and crimson banner
-// above the waterline so a player immediately reads it as a shootable target.
+// Each Baku target has one mesh per surface. Keep its pennant, pips and flash
+// separate so the flag can move and damage animation can run independently.
+// The floating hull itself is rendered by the world. Only its marker lives here.
 //
 // Runtime rules:
 //   * Floating props sample the same `sampleFast()` Gerstner field as the ocean, so they bob and
@@ -18,29 +9,24 @@
 //     collapse over 1.4 s, then hide cleanly.
 //   * HP pips and a warm hit-flash make damage legible from 150 m on a phone screen.
 //   * No vector, quaternion, colour or object is allocated inside `sync()`.
-//   * Cached Forma fitting geometries (`getMergedFitting`) are never tracked in the scope; only
+//   * Cached model geometries are never tracked in the scope; only
 //     this module's own geometries, materials and meshes are.
 
 import type { ResourceScope } from '@lab/core'
 import {
   AdditiveBlending,
   BoxGeometry,
-  BufferGeometry,
-  Color,
-  CylinderGeometry,
+  type BufferGeometry,
   DoubleSide,
-  Float32BufferAttribute,
   Group,
   IcosahedronGeometry,
-  LatheGeometry,
   type Material,
   Mesh,
   MeshBasicNodeMaterial,
   type Object3D,
   type Scene,
-  Vector2,
 } from 'three/webgpu'
-import { getMergedFitting, isFormaAssetLoaded } from '../assets/forma-assets.ts'
+import { getMergedGroups } from '../assets/model-assets.ts'
 import { type CelMaterialOptions, createCelMaterial } from '../shaders/cel-surface.ts'
 import { clamp } from '../sim/math.ts'
 import { WaveSample } from '../sim/types.ts'
@@ -106,26 +92,14 @@ interface FlagPart {
   phase: number
 }
 
-interface BuildResult {
-  group: Group
-  pipY: number
-  flashY: number
-  flashRadius: number
-  flags: FlagPart[]
-}
-
 interface TargetKit {
   box: BoxGeometry
-  cylinder: CylinderGeometry
-  board: BufferGeometry
-  keg: LatheGeometry
   flag: BufferGeometry
   flash: IcosahedronGeometry
   timber: Material
   timberDark: Material
   red: Material
   white: Material
-  brass: Material
   iron: Material
   stone: Material
   orange: Material
@@ -169,23 +143,8 @@ export function createTargetMeshes(
 
 function createKit(scope: ResourceScope): TargetKit {
   const box = scope.track(new BoxGeometry(1, 1, 1))
-  const cylinder = scope.track(new CylinderGeometry(1, 1, 1, 10))
-  const board = scope.track(buildBoard())
-  const keg = scope.track(
-    new LatheGeometry(
-      [
-        new Vector2(0, -0.5),
-        new Vector2(0.84, -0.5),
-        new Vector2(0.95, -0.32),
-        new Vector2(1, 0),
-        new Vector2(0.95, 0.32),
-        new Vector2(0.84, 0.5),
-        new Vector2(0, 0.5),
-      ],
-      14,
-    ),
-  )
-  const flag = scope.track(buildFlagGeometry())
+  const flag = getMergedGroups('targets', 'pennant__').get('red')
+  if (!flag) throw new Error('Missing Baku target pennant')
   const flash = scope.track(new IcosahedronGeometry(1, 1))
 
   const cel = (albedo: string, extra: Partial<CelMaterialOptions> = {}): Material => {
@@ -214,9 +173,6 @@ function createKit(scope: ResourceScope): TargetKit {
 
   return {
     box,
-    cylinder,
-    board,
-    keg,
     flag,
     flash,
     timber: cel('#a26037', { plankMode: 2 }),
@@ -229,7 +185,6 @@ function createKit(scope: ResourceScope): TargetKit {
       bandFloor: 0.42,
       bandStep: 0.19,
     }),
-    brass: cel('#d8ae52', { specular: 0.7, shininess: 24 }),
     iron: cel('#3f4247', { specular: 0.24, shininess: 14 }),
     stone: cel('#b69777', { masonry: true, bandFloor: 0.26 }),
     orange: cel('#ff7a1a', { side: DoubleSide, bandFloor: 0.45 }),
@@ -239,191 +194,11 @@ function createKit(scope: ResourceScope): TargetKit {
   }
 }
 
-// Concentric painted staves, a thin brass binding and an ochre edge. Build the faces in
-// one plane and one draw so the rings cannot z-fight or disappear from the back at distance.
-function buildBoard(): BufferGeometry {
-  const geometry = new BufferGeometry()
-  const positions: number[] = []
-  const colours: number[] = []
-  const rings = [
-    [0.12, 0xffbd42],
-    [0.26, 0xb42127],
-    [0.43, 0xffedc3],
-    [0.62, 0xcf262c],
-    [0.78, 0xfff0cf],
-    [0.91, 0xd82e2c],
-    [0.954, 0x4c2525],
-    [1.0, 0xffbd54],
-    [1.055, 0x633427],
-  ] as const
-  for (let i = 0; i < 48; i++) {
-    const a = (i * Math.PI) / 24,
-      b = ((i + 1) * Math.PI) / 24
-    let inner = 0
-    for (const [r, paint] of rings) {
-      const c = new Color(paint).multiplyScalar(1 - 0.035 * (Math.floor(i / 2) % 4))
-      const vertex = (rad: number, angle: number) => {
-        positions.push(rad * Math.cos(angle), rad * Math.sin(angle), 0)
-        colours.push(c.r, c.g, c.b)
-      }
-      vertex(inner, a)
-      vertex(r, a)
-      vertex(r, b)
-      if (inner > 0) {
-        vertex(inner, a)
-        vertex(r, b)
-        vertex(inner, b)
-      }
-      inner = r
-    }
-  }
-  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('color', new Float32BufferAttribute(colours, 3))
-  geometry.computeVertexNormals()
-  return geometry
-}
-
-function buildFlagGeometry(): BufferGeometry {
-  const geometry = new BufferGeometry()
-  const positions: number[] = []
-  // Split fly with two fluttering tails. The shared mesh still pivots at the flagpole.
-  for (const sign of [1, -1]) {
-    for (let i = 0; i < 6; i++) {
-      const vertex = (u: number, edge: boolean) => {
-        const x = u * (edge ? 1.44 : 0.89)
-        positions.push(
-          x,
-          (edge ? sign * (0.48 - 0.09 * u) : 0) + Math.sin(x * 6) * 0.09,
-          Math.sin(x * 4) * 0.17,
-        )
-      }
-      vertex(i / 6, true)
-      vertex(i / 6, false)
-      vertex((i + 1) / 6, true)
-      vertex((i + 1) / 6, true)
-      vertex(i / 6, false)
-      vertex((i + 1) / 6, false)
-    }
-  }
-  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
-  geometry.computeVertexNormals()
-  return geometry
-}
-
 function makeMesh(geometry: BufferGeometry, material: Material): Mesh {
   const mesh = new Mesh(geometry, material)
   mesh.castShadow = false
   mesh.receiveShadow = false
   return mesh
-}
-
-function addBox(
-  kit: TargetKit,
-  parent: Object3D,
-  material: Material,
-  x: number,
-  y: number,
-  z: number,
-  sx: number,
-  sy: number,
-  sz: number,
-  rx = 0,
-  ry = 0,
-  rz = 0,
-): Mesh {
-  const mesh = makeMesh(kit.box, material)
-  mesh.position.set(x, y, z)
-  mesh.scale.set(sx, sy, sz)
-  mesh.rotation.set(rx, ry, rz)
-  parent.add(mesh)
-  return mesh
-}
-
-function addCylinder(
-  kit: TargetKit,
-  parent: Object3D,
-  material: Material,
-  x: number,
-  y: number,
-  z: number,
-  sx: number,
-  sy: number,
-  sz: number,
-  rx = 0,
-  ry = 0,
-  rz = 0,
-): Mesh {
-  const mesh = makeMesh(kit.cylinder, material)
-  mesh.position.set(x, y, z)
-  mesh.scale.set(sx, sy, sz)
-  mesh.rotation.set(rx, ry, rz)
-  parent.add(mesh)
-  return mesh
-}
-
-function addBarrel(
-  kit: TargetKit,
-  parent: Object3D,
-  x: number,
-  y: number,
-  z: number,
-  radius: number,
-  height: number,
-  body: Material,
-): void {
-  const keg = makeMesh(kit.keg, body)
-  keg.position.set(x, y, z)
-  keg.scale.set(radius, height, radius)
-  parent.add(keg)
-  addCylinder(
-    kit,
-    parent,
-    kit.iron,
-    x,
-    y + height * 0.31,
-    z,
-    radius * 1.04,
-    height * 0.1,
-    radius * 1.04,
-  )
-  addCylinder(
-    kit,
-    parent,
-    kit.iron,
-    x,
-    y - height * 0.31,
-    z,
-    radius * 1.04,
-    height * 0.1,
-    radius * 1.04,
-  )
-}
-
-/** Concentric red/white target board facing local +Z, with a timber backing frame. */
-function addBullseye(
-  kit: TargetKit,
-  parent: Object3D,
-  x: number,
-  y: number,
-  z: number,
-  radius: number,
-  facingYaw: number,
-): void {
-  const board = new Group()
-  board.name = 'Bullseye'
-  board.position.set(x, y, z)
-  board.rotation.y = facingYaw
-
-  const painted = makeMesh(kit.board, kit.white)
-  painted.scale.setScalar(radius)
-  board.add(painted)
-
-  addBox(kit, board, kit.timberDark, 0, radius * 0.98, -0.07, radius * 2.2, 0.11, 0.1)
-  addBox(kit, board, kit.timberDark, 0, -radius * 0.98, -0.07, radius * 2.2, 0.11, 0.1)
-  addBox(kit, board, kit.timberDark, -radius * 0.98, 0, -0.07, 0.11, radius * 2.1, 0.1)
-  addBox(kit, board, kit.timberDark, radius * 0.98, 0, -0.07, 0.11, radius * 2.1, 0.1)
-
-  parent.add(board)
 }
 
 function addFlag(
@@ -445,165 +220,73 @@ function addFlag(
   return { mesh, baseYaw, phase }
 }
 
-// --- Kinds --------------------------------------------------------------------------------
-
-function buildBarge(kit: TargetKit): BuildResult {
-  const group = new Group()
-  group.name = 'TargetBarge'
-  const flags: FlagPart[] = []
-
-  addBox(kit, group, kit.timberDark, 0, 0.14, 0, 3.6, 0.28, 2.7)
-  for (let i = 0; i < 6; i++) {
-    addBox(
-      kit,
-      group,
-      i % 2 === 0 ? kit.timber : kit.timberDark,
-      -1.45 + i * 0.58,
-      0.33,
-      0,
-      0.5,
-      0.1,
-      2.6,
-    )
-  }
-  addBox(kit, group, kit.timberDark, 0, 0.55, 1.28, 3.6, 0.16, 0.16)
-  addBox(kit, group, kit.timberDark, 0, 0.55, -1.28, 3.6, 0.16, 0.16)
-  addBox(kit, group, kit.timberDark, -1.78, 0.55, 0, 0.16, 0.16, 2.6)
-  addBox(kit, group, kit.timberDark, 1.78, 0.55, 0, 0.16, 0.16, 2.6)
-
-  addCylinder(kit, group, kit.timberDark, -1.2, -0.02, 0, 0.42, 2.6, 0.42, Math.PI / 2)
-  addCylinder(kit, group, kit.timberDark, 1.2, -0.02, 0, 0.42, 2.6, 0.42, Math.PI / 2)
-
-  addBarrel(kit, group, -1.15, 0.68, -0.65, 0.33, 0.75, kit.timberDark)
-  addBarrel(kit, group, 1.15, 0.68, -0.65, 0.33, 0.75, kit.red)
-
-  addCylinder(kit, group, kit.timberDark, -1.55, 1.6, 0.95, 0.07, 2.7, 0.07)
-  flags.push(addFlag(kit, group, -1.55, 2.8, 0.95, 1, 0.5, 0.2))
-
-  addCylinder(kit, group, kit.timberDark, 0, 1.12, 0.05, 0.09, 2.2, 0.09)
-  addBullseye(kit, group, 0, 2.15, 0.1, 1.35, 0)
-
-  return { group, pipY: 3.9, flashY: 2.15, flashRadius: 1.6, flags }
+// Anchors for the animated elements, in the model's local coordinates.
+interface TargetLayout {
+  name: string
+  pipY: number
+  flashY: number
+  flashRadius: number
+  pennant: [x: number, y: number, z: number, scale: number, yaw: number, phase: number]
 }
 
-function buildKegs(kit: TargetKit): BuildResult {
-  const group = new Group()
-  group.name = 'TargetKegs'
-  const flags: FlagPart[] = []
-
-  addCylinder(kit, group, kit.timberDark, -0.7, 0.15, 0, 0.24, 2.2, 0.24, Math.PI / 2)
-  addCylinder(kit, group, kit.timberDark, 0.7, 0.15, 0, 0.24, 2.2, 0.24, Math.PI / 2)
-  addBox(kit, group, kit.timber, 0, 0.36, 0, 2.1, 0.22, 1.7)
-  addBox(kit, group, kit.timberDark, 0, 0.55, 0.8, 2.2, 0.15, 0.15)
-  addBox(kit, group, kit.timberDark, 0, 0.55, -0.8, 2.2, 0.15, 0.15)
-
-  addBarrel(kit, group, -0.6, 0.9, 0.25, 0.38, 0.95, kit.red)
-  addBarrel(kit, group, 0.6, 0.9, 0.15, 0.38, 0.95, kit.timber)
-  addBarrel(kit, group, 0, 0.9, -0.55, 0.38, 0.95, kit.red)
-
-  addCylinder(kit, group, kit.timberDark, 1, 1.5, 0.7, 0.06, 2.6, 0.06)
-  flags.push(addFlag(kit, group, 1, 2.7, 0.7, 0.9, 0.8, 1.1, kit.orange))
-
-  return { group, pipY: 2.35, flashY: 1.05, flashRadius: 1.15, flags }
-}
-
-function buildWatchNest(kit: TargetKit): BuildResult {
-  const group = new Group()
-  group.name = 'TargetWatchNest'
-  const flags: FlagPart[] = []
-
-  for (const lx of [-0.9, 0.9]) {
-    for (const lz of [-0.9, 0.9]) {
-      addCylinder(kit, group, kit.timberDark, lx, 1.2, lz, 0.09, 2.4, 0.09)
-    }
-  }
-  addBox(kit, group, kit.timber, 0, 2.42, 0, 2.4, 0.24, 2.4)
-  for (const lx of [-1.1, 1.1]) {
-    for (const lz of [-1.1, 1.1]) {
-      addCylinder(kit, group, kit.timberDark, lx, 2.76, lz, 0.05, 0.52, 0.05)
-    }
-  }
-  addBox(kit, group, kit.timberDark, 0, 2.96, 1.2, 2.4, 0.1, 0.1)
-  addBox(kit, group, kit.timberDark, 0, 2.96, -1.2, 2.4, 0.1, 0.1)
-  addBox(kit, group, kit.timberDark, -1.2, 2.96, 0, 0.1, 0.1, 2.4)
-  addBox(kit, group, kit.timberDark, 1.2, 2.96, 0, 0.1, 0.1, 2.4)
-  for (let rung = 0; rung < 3; rung++) {
-    addBox(kit, group, kit.timberDark, 0, 0.65 + rung * 0.55, 1.25, 0.72, 0.06, 0.08)
-  }
-  addBox(kit, group, kit.timber, 0.68, 2.78, 0.5, 0.55, 0.5, 0.55)
-
-  addBullseye(kit, group, 0, 3.68, 0.62, 0.95, 0)
-  addCylinder(kit, group, kit.timberDark, -0.95, 3.9, -0.8, 0.06, 2.6, 0.06)
-  flags.push(addFlag(kit, group, -0.95, 5.05, -0.8, 1, 0.2, 2))
-
-  return { group, pipY: 5.5, flashY: 3.68, flashRadius: 1.3, flags }
-}
-
-function buildFortBattery(kit: TargetKit): BuildResult {
-  const group = new Group()
-  group.name = 'TargetFortBattery'
-  const flags: FlagPart[] = []
-
-  addCylinder(kit, group, kit.stone, 0, 0.42, 0, 2.5, 0.85, 2.2)
-  addCylinder(kit, group, kit.stone, 0, 0.9, 0, 2.2, 0.12, 1.9)
-
-  const cannon = new Group()
-  cannon.name = 'TargetCannon'
-  cannon.position.set(0, 1.08, 0.1)
-  cannon.rotation.y = -Math.PI / 2
-  cannon.scale.setScalar(2.4)
-  const barrelGeometry = isFormaAssetLoaded('fittings') ? getMergedFitting('cannon_barrel') : null
-  const carriageGeometry = isFormaAssetLoaded('fittings')
-    ? getMergedFitting('cannon_carriage')
-    : null
-  if (barrelGeometry !== null) {
-    cannon.add(makeMesh(barrelGeometry, kit.iron))
-  } else {
-    addCylinder(kit, cannon, kit.iron, 0, 0.09, 0.12, 0.07, 0.62, 0.07, Math.PI / 2)
-  }
-  if (carriageGeometry !== null) {
-    cannon.add(makeMesh(carriageGeometry, kit.timberDark))
-  } else {
-    addBox(kit, cannon, kit.timberDark, 0, 0.02, 0, 0.3, 0.16, 0.34)
-  }
-  group.add(cannon)
-
-  addBarrel(kit, group, -1.75, 0.95, -0.7, 0.36, 0.9, kit.timber)
-  addBarrel(kit, group, 1.75, 0.95, -0.7, 0.36, 0.9, kit.red)
-  addBarrel(kit, group, 1.75, 1.68, -0.7, 0.32, 0.8, kit.red)
-
-  addCylinder(kit, group, kit.timberDark, 0, 1.95, -1.15, 0.07, 2, 0.07)
-  addBullseye(kit, group, 0, 2.95, -1.1, 0.95, 0)
-  addCylinder(kit, group, kit.timberDark, 2.3, 1.9, -1, 0.06, 2.2, 0.06)
-  flags.push(addFlag(kit, group, 2.3, 2.85, -1, 0.85, 0.7, 0.6))
-
-  return { group, pipY: 4.35, flashY: 2.95, flashRadius: 1.5, flags }
-}
-
-function buildHulk(kit: TargetKit): BuildResult {
-  const group = new Group()
-  group.name = 'TargetHulkMarker'
-  const flags: FlagPart[] = []
-
-  addCylinder(kit, group, kit.timberDark, 0, 1.1, 0, 0.12, 2.2, 0.12)
-  addBullseye(kit, group, 0, 2.2, 0, 1.9, 0)
-  addCylinder(kit, group, kit.timberDark, 1.9, 3.6, 0.1, 0.07, 2.8, 0.07)
-  flags.push(addFlag(kit, group, 1.9, 4.7, 0.1, 1.2, 0.4, 0.7))
-
-  return { group, pipY: 5.2, flashY: 2.2, flashRadius: 2.2, flags }
-}
-
-const BUILDERS: Record<TargetVisualKind, (kit: TargetKit) => BuildResult> = {
-  barge: buildBarge,
-  kegs: buildKegs,
-  'watch-nest': buildWatchNest,
-  'fort-battery': buildFortBattery,
-  hulk: buildHulk,
+const layouts: Record<TargetVisualKind, TargetLayout> = {
+  barge: {
+    name: 'TargetBarge',
+    pipY: 3.9,
+    flashY: 2.15,
+    flashRadius: 1.6,
+    pennant: [-1.55, 2.8, 0.95, 1, 0.5, 0.2],
+  },
+  kegs: {
+    name: 'TargetKegs',
+    pipY: 2.35,
+    flashY: 1.05,
+    flashRadius: 1.15,
+    pennant: [1, 2.7, 0.7, 0.9, 0.8, 1.1],
+  },
+  'watch-nest': {
+    name: 'TargetWatchNest',
+    pipY: 5.5,
+    flashY: 3.68,
+    flashRadius: 1.3,
+    pennant: [-0.95, 5.05, -0.8, 1, 0.2, 2],
+  },
+  'fort-battery': {
+    name: 'TargetFortBattery',
+    pipY: 4.35,
+    flashY: 2.95,
+    flashRadius: 1.5,
+    pennant: [2.3, 2.85, -1, 0.85, 0.7, 0.6],
+  },
+  hulk: {
+    name: 'TargetHulkMarker',
+    pipY: 5.2,
+    flashY: 2.2,
+    flashRadius: 2.2,
+    pennant: [1.9, 4.7, 0.1, 1.2, 0.4, 0.7],
+  },
 }
 
 function buildTarget(kit: TargetKit, spec: TargetVisualSpec): TargetInstance {
-  const built = BUILDERS[spec.kind](kit)
-  const group = built.group
+  const built = layouts[spec.kind]
+  const group = new Group()
+  group.name = built.name
+  const surfaces: Record<string, Material> = {
+    timber: kit.timber,
+    timberDark: kit.timberDark,
+    iron: kit.iron,
+    white: kit.white,
+    red: kit.red,
+    stone: kit.stone,
+  }
+  const meshes = getMergedGroups('targets', `${spec.kind}__`)
+  if (!meshes.size) throw new Error(`Missing target ${spec.kind}`)
+  for (const [key, geometry] of meshes) {
+    const material = surfaces[key]
+    if (!material) throw new Error(`Unknown target surface ${key}`)
+    group.add(makeMesh(geometry, material))
+  }
+  const flag = addFlag(kit, group, ...built.pennant, spec.kind === 'kegs' ? kit.orange : kit.red)
   group.position.set(spec.pos.x, spec.pos.y, spec.pos.z)
   group.rotation.set(0, spec.yaw, 0)
 
@@ -629,7 +312,7 @@ function buildTarget(kit: TargetKit, spec: TargetVisualSpec): TargetInstance {
     pips,
     flash,
     flashRadius: built.flashRadius,
-    flags: built.flags,
+    flags: [flag],
     destroyed: false,
     destroyAge: 0,
   }

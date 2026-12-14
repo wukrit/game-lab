@@ -7,7 +7,7 @@
 // only reads telemetry, never rendered frames or wall-clock time, so pause and bridge stepping
 // stay deterministic. No matrix, quaternion or vector is allocated after construction.
 //
-// Ship-local pivots, ring seating and plan-view yaw come from `forma-layout.ts::oarStations`,
+// Ship-local pivots, ring seating and plan-view yaw come from `ship-layout.ts::oarStations`,
 // which scans the authored hull so the oar ports always sit on the visible planking.
 //
 // Usage:
@@ -19,10 +19,8 @@
 import type { ResourceScope } from '@lab/core'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import {
-  BufferGeometry,
-  Color,
+  type BufferGeometry,
   DynamicDrawUsage,
-  Float32BufferAttribute,
   Group,
   InstancedMesh,
   Matrix4,
@@ -31,11 +29,11 @@ import {
   Quaternion,
   Vector3,
 } from 'three/webgpu'
-import { type OarStation, oarStations } from '../assets/forma-layout.ts'
+import { copyScenery } from '../assets/model-assets.ts'
+import { type OarStation, oarStations } from '../assets/ship-layout.ts'
 import { clamp, lerp, moveToward } from '../sim/math.ts'
 import { MS_TO_KNOTS, type ShipConfig, type Telemetry } from '../sim/types.ts'
 
-export const OAR_COLOR = '#c9a574'
 export const OAR_PORT_COLOR = '#23282b'
 
 /** Blend units per second: shipped to full stroke in ~0.38 s, and back again just as briskly. */
@@ -64,180 +62,23 @@ export const OARPORT_RING_SCALE = 0.7
 /** Seat the flange a token amount inside the true outer flank. */
 export const OARPORT_RECESS = 0.005
 
-const SHAFT_BUTT = -0.35
-const SHAFT_HALF_BUTT = 0.05
-const SHAFT_HALF_PIVOT = 0.045
-const SHAFT_HALF_MID = 0.038
-const SHAFT_HALF_THROAT = 0.032
-const BLADE_ROOT_FRAC = 0.72
-const BLADE_HALF_Y = 0.13
-const BLADE_HALF_Z = 0.018
-const BLADE_ROOT_HALF_Y = 0.078
-const BLADE_ROOT_HALF_Z = 0.027
-const BLADE_TIP_HALF_Y = 0.112
-const BLADE_TIP_HALF_Z = 0.014
-
 const AXIS_UP = new Vector3(0, 1, 0)
 const AXIS_BACK = new Vector3(0, 0, 1)
 const AXIS_RIGHT = new Vector3(1, 0, 0)
 const ONE_SCALE = new Vector3(1, 1, 1)
 
-interface Ring {
-  readonly x: number
-  readonly halfY: number
-  readonly halfZ: number
-}
-
-/**
- * One shared oar mesh: pivot at the origin, loom outboard along +X. Three's front face is
- * counter-clockwise from outside, so every triangle is emitted with its outward normal pointing
- * away from the shape's mid-axis and `computeVertexNormals()` then derives smooth outward normals.
- */
+// The Baku template has a four-metre reach from the pivot. Leave the inboard
+// handle fixed when tuning the length, just as the rowlock stays on the hull.
 export function buildOarGeometry(oarLength: number): BufferGeometry {
-  const positions: number[] = []
-  const throat = oarLength * BLADE_ROOT_FRAC
-  const bladeLength = oarLength - throat
-
-  const shaft: Ring[] = [
-    { x: SHAFT_BUTT, halfY: SHAFT_HALF_BUTT, halfZ: SHAFT_HALF_BUTT },
-    { x: 0, halfY: SHAFT_HALF_PIVOT, halfZ: SHAFT_HALF_PIVOT },
-    { x: throat * 0.45, halfY: SHAFT_HALF_MID, halfZ: SHAFT_HALF_MID },
-    { x: throat, halfY: SHAFT_HALF_THROAT, halfZ: SHAFT_HALF_THROAT },
-  ]
-  loftRings(positions, shaft, 8)
-  const loomVertices = positions.length
-
-  // Blade: flat in Z and deep in Y, so a vertical blade (feather = 0) bites the water through the
-  // drive and a 79 deg roll around the loom feathers it flat for the recovery.
-  const blade: Ring[] = [
-    { x: throat, halfY: BLADE_ROOT_HALF_Y, halfZ: BLADE_ROOT_HALF_Z },
-    {
-      x: throat + bladeLength * 0.22,
-      halfY: BLADE_HALF_Y,
-      halfZ: BLADE_HALF_Z,
-    },
-    {
-      x: throat + bladeLength * 0.88,
-      halfY: BLADE_HALF_Y,
-      halfZ: BLADE_HALF_Z,
-    },
-    { x: oarLength, halfY: BLADE_TIP_HALF_Y, halfZ: BLADE_TIP_HALF_Z },
-  ]
-  loftRings(positions, blade, 8)
-
-  // Painted tips follow the blade through feathering and require no additional draw.
-  const colours: number[] = []
-  const wood = new Color(OAR_COLOR),
-    blue = new Color(0x14364a),
-    brass = new Color(0xf6bf55)
-  for (let i = 0; i < positions.length; i += 3) {
-    const t = ((positions[i] ?? 0) - throat) / bladeLength
-    const c = i < loomVertices ? wood : t < 0.3 ? blue : t > 0.93 ? brass : wood
-    colours.push(c.r, c.g, c.b)
+  const geometry = copyScenery('sweep')
+  const position = geometry.getAttribute('position')
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i)
+    if (x > 0) position.setX(i, (x * oarLength) / 4)
   }
-
-  const geometry = new BufferGeometry()
-  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('color', new Float32BufferAttribute(colours, 3))
   geometry.computeVertexNormals()
   geometry.computeBoundingSphere()
   return geometry
-}
-
-function loftRings(positions: number[], rings: readonly Ring[], sides: number): void {
-  for (let ringIndex = 0; ringIndex < rings.length - 1; ringIndex++) {
-    const a = rings[ringIndex]
-    const b = rings[ringIndex + 1]
-    if (a === undefined || b === undefined) continue
-    const inwardX = (a.x + b.x) * 0.5
-    for (let side = 0; side < sides; side++) {
-      addQuadOutward(
-        positions,
-        ringPoint(a, side, sides),
-        ringPoint(b, side, sides),
-        ringPoint(b, side + 1, sides),
-        ringPoint(a, side + 1, sides),
-        inwardX,
-      )
-    }
-  }
-
-  const first = rings[0]
-  const last = rings[rings.length - 1]
-  if (first !== undefined) capRing(positions, first, sides, 1)
-  if (last !== undefined) capRing(positions, last, sides, -1)
-}
-
-function ringPoint(ring: Ring, index: number, sides: number): readonly [number, number, number] {
-  if (sides === 6) {
-    const angle = (Math.PI * 2 * (index % 6)) / 6
-    return [ring.x, Math.cos(angle) * ring.halfY, Math.sin(angle) * ring.halfZ]
-  }
-  const corner = index % 4
-  const sy = corner === 0 || corner === 1 ? 1 : -1
-  const sz = corner === 1 || corner === 2 ? 1 : -1
-  return [ring.x, sy * ring.halfY, sz * ring.halfZ]
-}
-
-function capRing(positions: number[], ring: Ring, sides: number, inwardX: number): void {
-  const center: readonly [number, number, number] = [ring.x, 0, 0]
-  const inward = ring.x + inwardX * 0.05
-  for (let side = 0; side < sides; side++) {
-    addTriangleOutward(
-      positions,
-      center,
-      ringPoint(ring, side, sides),
-      ringPoint(ring, side + 1, sides),
-      inward,
-      0,
-      0,
-    )
-  }
-}
-
-function addQuadOutward(
-  positions: number[],
-  a: readonly [number, number, number],
-  b: readonly [number, number, number],
-  c: readonly [number, number, number],
-  d: readonly [number, number, number],
-  inwardX: number,
-): void {
-  addTriangleOutward(positions, a, b, c, inwardX, 0, 0)
-  addTriangleOutward(positions, a, c, d, inwardX, 0, 0)
-}
-
-/** Emits one triangle with its normal pointing away from `inward` (CCW from outside in Three). */
-function addTriangleOutward(
-  positions: number[],
-  a: readonly [number, number, number],
-  b: readonly [number, number, number],
-  c: readonly [number, number, number],
-  inwardX: number,
-  inwardY: number,
-  inwardZ: number,
-): void {
-  const ux = b[0] - a[0]
-  const uy = b[1] - a[1]
-  const uz = b[2] - a[2]
-  const vx = c[0] - a[0]
-  const vy = c[1] - a[1]
-  const vz = c[2] - a[2]
-  const nx = uy * vz - uz * vy
-  const ny = uz * vx - ux * vz
-  const nz = ux * vy - uy * vx
-  if (nx * nx + ny * ny + nz * nz < 1e-12) return
-
-  const centroidX = (a[0] + b[0] + c[0]) / 3
-  const centroidY = (a[1] + b[1] + c[1]) / 3
-  const centroidZ = (a[2] + b[2] + c[2]) / 3
-  const outward =
-    nx * (centroidX - inwardX) + ny * (centroidY - inwardY) + nz * (centroidZ - inwardZ)
-  if (outward >= 0) {
-    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
-  } else {
-    positions.push(a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2])
-  }
 }
 
 /**
