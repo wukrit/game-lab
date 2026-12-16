@@ -1,12 +1,15 @@
 // A travelling field in metres and simulation seconds. The ship, distant clouds,
 // water and wildlife can all sample it without consuming a shared RNG stream.
-import { clamp, degToRad, lerp, smoothstep } from './math.ts'
+import { clamp, degToRad, fposmod, lerp, smoothstep } from './math.ts'
 import type { ScenarioSpec } from './types.ts'
 
 export const WEATHER_MODES = ['auto', 'clear', 'cloudy', 'shower', 'mist', 'storm'] as const
 export type WeatherMode = (typeof WEATHER_MODES)[number]
 type Sky = Exclude<WeatherMode, 'auto'>
 export const DAY_SECONDS = 660
+export const LUNAR_DAYS = 8
+const START_HOUR = 11
+const MOONLIGHT_HOUR = 22
 export const FRONT_SPEED = 10
 
 export function unitHash(seed: number, index: number): number {
@@ -54,6 +57,7 @@ export class WeatherSample {
   windScale = 1
   windToDeg = 0
   hour = 12
+  moonPhase = 0
   flash = 0
   lightningId = -1
   lightningBearing = 0
@@ -67,6 +71,7 @@ export class Weather {
   readonly east: number
   readonly south: number
   private readonly phase: number
+  private readonly firstMoon: number
   constructor(
     readonly seed: number,
     private readonly scenario: ScenarioSpec,
@@ -74,6 +79,7 @@ export class Weather {
     const angle = degToRad(scenario.windToDeg)
     this.east = Math.sin(angle)
     this.south = -Math.cos(angle)
+    this.firstMoon = Math.floor(unitHash(seed, 7) * LUNAR_DAYS)
     this.phase = unitHash(seed, 237) * 6.283
   }
 
@@ -131,7 +137,12 @@ export class Weather {
     if (this.scenario.id === 'squall-waves') out.windScale = gust
     out.windToDeg =
       this.scenario.windToDeg + (noise(this.seed ^ 0xab3, t / 24) - 0.5) * 10 * smoothstep(5, 21, t)
-    out.hour = this.fixedHour ?? (11 + (t * 24) / DAY_SECONDS) % 24
+    const hours = START_HOUR + (t * 24) / DAY_SECONDS
+    out.hour = this.fixedHour ?? hours % 24
+    // Use unwrapped time so midnight never restarts the phase. Fixed light
+    // previews hold the corresponding hour of the voyage's first night.
+    const lunarHour = this.fixedHour === null ? hours : out.hour + (out.hour < 6 ? 24 : 0)
+    out.moonPhase = fposmod((this.firstMoon + (lunarHour - MOONLIGHT_HOUR) / 24) / LUNAR_DAYS, 1)
     // A brief, single glow, followed by thunder scheduled on the same clock.
     const interval = Math.floor(t / 17)
     const strikeTime = interval * 17 + 3 + unitHash(this.seed, interval + 165) * 8

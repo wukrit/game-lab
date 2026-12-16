@@ -12,6 +12,7 @@ import {
 } from 'three/webgpu'
 import { smoothstep } from '../sim/math.ts'
 import { FRONT_SPEED, unitHash, type Weather, WeatherSample } from '../sim/weather.ts'
+import { CelestialSky } from '../world/celestial.ts'
 import { createFogUniforms, FOG_DENSITY, FOG_LIGHT_ENERGY, linearColor } from './fog.ts'
 import type { OceanUniforms } from './ocean.ts'
 import type { SkyHandle } from './sky.ts'
@@ -27,6 +28,8 @@ export function createAtmosphere(scope: ResourceScope, weather: Weather) {
   const origin = uniform(new Vector2())
   const fog = createFogUniforms()
   const wind = uniform(new Vector3())
+  const bodies = new CelestialSky()
+  const direct = uniform(0)
   const night = uniform(0),
     sunset = uniform(0),
     wet = uniform(0),
@@ -114,25 +117,21 @@ export function createAtmosphere(scope: ResourceScope, weather: Weather) {
     rain.value = w.rain
     const angle = (w.windToDeg * Math.PI) / 180
     wind.value.set(Math.sin(angle), 0, -Math.cos(angle)).multiplyScalar(w.windScale)
-    // The sun and moon trade places in the dimmest part of twilight.
-    const cycle = ((w.hour - 6) * Math.PI) / 12
-    const altitude = Math.sin(cycle)
+    bodies.update(w.hour, w.moonPhase)
+    const { altitude, illumination } = bodies
+    direct.value = bodies.direct
     const darkness = 1 - smoothstep(-0.29, 0.13, altitude)
     const gold = (1 - smoothstep(0.16, 0.57, Math.abs(altitude))) * (1 - darkness)
     const grey = Math.min(1, w.cloud * 0.54 + w.rain * 0.56 + w.mist * 0.18)
     night.value = darkness
     sunset.value = gold
-    // Keep the horizon lighting continuous through both handovers. Slow
-    // the moon's early arc so it stays in view over the forward quarter.
-    const nightHour = (w.hour + 6) % 24
-    const moonArc = smoothstep(0, 4, nightHour) * (1 - smoothstep(4, 12, nightHour))
-    const direction = 3.54 - cycle + moonArc
-    const y = 0.055 + (altitude >= 0 ? 0.45 : 0.22) * Math.abs(altitude)
-    const flat = Math.sqrt(1 - y * y)
     const u = sky.uniforms
-    u.uSunDir.value.set(Math.sin(direction) * flat, y, -Math.cos(direction) * flat)
-    u.uSunFlat.value.set(Math.sin(direction), -Math.cos(direction))
-    sea.uSunDir.value.copy(u.uSunDir.value)
+    u.uSunDir.value.copy(bodies.sun)
+    u.uMoonDir.value.copy(bodies.moon)
+    u.uLunarLight.value.copy(bodies.lunarLight)
+    const key = altitude >= 0 ? bodies.sun : bodies.moon
+    sea.uSunDir.value.copy(key)
+    u.uSunFlat.value.set(key.x, key.z).normalize().multiplyScalar(direct.value)
 
     const horizon = fog.color.value
       .copy(hue(0xb4e5f5))
@@ -165,19 +164,18 @@ export function createAtmosphere(scope: ResourceScope, weather: Weather) {
     paint(u.uHazeCool.value, 0x7485a7, 0x345070, 0x1b3761)
     paint(u.uHazeWarm.value, 0xff9146, 0x576c7d, 0x335298)
     paint(u.uSunTint.value, 0xffc06a, 0xb6d7ff, 0x80aefa)
-    const rise = smoothstep(0, 0.16, Math.abs(altitude))
-    u.uSunDisc.value *= rise
-    u.uHazeGlow.value = (1 + gold * 0.2 - grey * 0.75) * (1 - darkness * 0.65) * rise
+    u.uSunDisc.value *= smoothstep(-0.09, 0.08, altitude)
+    u.uHazeGlow.value = (1 + gold * 0.2 - grey * 0.75) * (1 - darkness * 0.65) * direct.value
     u.uWispy.value *= 1 - 0.54 * darkness
     sea.uHorizon.value.copy(horizon)
     sea.uZenith.value.copy(u.uZenith.value)
-    sea.uSun.value.copy(u.uSunTint.value).multiplyScalar((1 - grey * 0.88) * rise)
+    sea.uSun.value.copy(u.uSunTint.value).multiplyScalar((1 - grey * 0.88) * direct.value)
     setLight(sun.color, 0xfff1d4, 0xb6d7ff, 0xffcc92, 0x88adff, grey)
     setLight(fill.color, 0x9ddafa, 0xacc9ea, 0xffdbb7, 0x819be9, grey)
     setLight(fill.groundColor, 0x456581, 0x5c7da4, 0x6786ac, 0x305c86, grey)
-    sun.intensity = (1.12 + 0.28 * gold) * (1 - 0.69 * darkness) * (1 - grey * 0.67) * rise
-    fill.intensity = 0.47 - 0.21 * darkness + 0.06 * grey + w.flash * 0.72
+    sun.intensity = (1.12 + 0.28 * gold) * (1 - 0.69 * darkness) * (1 - grey * 0.67) * direct.value
+    fill.intensity = 0.47 - (0.24 - 0.03 * illumination) * darkness + 0.06 * grey + w.flash * 0.72
   }
-  return { at, update, night, sunset, wet, wind, clock, flash, rain, fog }
+  return { at, update, direct, night, sunset, wet, wind, clock, flash, rain, fog }
 }
 export type Atmosphere = ReturnType<typeof createAtmosphere>

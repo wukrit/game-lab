@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import { ResourceScope } from '@lab/core'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { Box3, ClampToEdgeWrapping, RepeatWrapping, Triangle, Vector3 } from 'three/webgpu'
+import {
+  Box3,
+  ClampToEdgeWrapping,
+  LinearMipmapLinearFilter,
+  RepeatWrapping,
+  Triangle,
+  Vector3,
+} from 'three/webgpu'
 import manifest from '../assets/baku/manifest.json'
 import { flattenGltfParts, type ModelPart } from '../src/assets/model-assets.ts'
 import { nominalDims } from '../src/assets/ship-layout.ts'
@@ -37,6 +44,8 @@ describe('Helm Lab surface maps', () => {
     const scope = new ResourceScope()
     const { bank } = createWeatherMaps(scope)
     try {
+      expect(bank.generateMipmaps).toBe(true)
+      expect(bank.minFilter).toBe(LinearMipmapLinearFilter)
       expect(bank.wrapS).toBe(RepeatWrapping)
       expect(bank.wrapT).toBe(ClampToEdgeWrapping)
       const { width, height, data } = bank.image

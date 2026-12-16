@@ -153,14 +153,17 @@ cancels it. While hidden, combat ignores taps, mouse clicks and combat shortcuts
   palms and other shore props. The island builder places four variants each of palms
   and shrubs and reuses the same variant at both viewing distances.
 - `src/assets/weather-maps.ts` bakes a tile shared by the sea, shoals and wake, plus a cylindrical
-  cloud bank. Each scene owns its GPU textures and reuses the same seeded source pixels.
+  cloud bank. The sea reflects a softened version of that moving bank. Three ripple scales
+  break up the reflected light, and foam follows wave crests and the visible beach slope.
+  Each scene owns its GPU textures and reuses the same seeded source pixels.
 - The fleet shares ivory canvas and a compass rose. The sloop flies red stripes, the brigantine
   teal and the galleon navy. The touch instruments use the same brass and navy palette.
 - Wind convention: the sim publishes a single horizontal `wind_to` unit vector (direction the wind
   blows toward); pennant, HUD rose, sail polar, and lee shadow all consume it.
 
-- The sky, sunlight, ocean reflections and fog follow one 11-minute day and night cycle.
-  Shadows lengthen at dusk. After dark, the lighthouse sweeps the water and bioluminescence
+- Each day lasts 11 minutes. The sun rises in the east and sets in the west, with the moon
+  rising across the water at dusk. Both cast moving shadows and reflections. Moonlight
+  waxes and wanes over eight nights. After dark, the lighthouse sweeps the water and bioluminescence
   lights the wake beneath the stern windows. Look for Orion, the Big Dipper and Cassiopeia.
 - Animated gulls circle islands, schools of fish cross shallow reefs and dolphins occasionally
   swim alongside a moving ship. Distant traders and wildlife are scenery without collision bodies.
@@ -177,6 +180,11 @@ cloudy, rainy, misty or stormy. **Light** can cycle or hold sunrise, daylight, g
 moonlight. The desktop development panel has the same choices under **Weather & light**.
 For reproducible conditions, try `?seed=1&weather=storm&hour=22`. Supported weather values
 are `auto`, `clear`, `cloudy`, `shower`, `mist` and `storm`. Omit `hour` to let time advance.
+
+The voyage seed picks the starting moon phase. To compare the same view on different nights,
+try `?weather=clear&hour=22&seed=3` for a waxing crescent, seed 42 for a full moon or seed 11
+for a waning crescent. Fixed light holds the phase as well as the hour. Choose **Day & night** on mobile to
+resume the voyage clock.
 
 The open-sea wind starts at 7.8 m/s (about 15 knots). The ship regains wind gradually when
 leaving an island's shelter. A darker patch of water travels ahead of a gust. Bands of rain

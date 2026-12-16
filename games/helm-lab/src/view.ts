@@ -510,7 +510,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
   // --- Ocean ----------------------------------------------------------------------------
 
   const seaState = initialSeaState
-  const oceanMat = createOceanMaterial(maps.sea, air)
+  const oceanMat = createOceanMaterial(maps.sea, air, maps.bank, sky.uniforms)
   // Keep the far-sea sun glitter on the exact same solar vector as the sky's disc.
   oceanMat.uniforms.uSunDir.value.set(SUN_DIR[0], SUN_DIR[1], SUN_DIR[2])
   oceanMat.applyWavePayload(buildWaveShaderPayload(seaState))
@@ -1278,7 +1278,7 @@ export function createHelmView(world: HelmWorld, options: HelmViewOptions): Helm
       Math.round(hullPosition.z / SHADOW_SNAP) * SHADOW_SNAP,
     )
     sun.target.position.copy(sunTargetPosition)
-    sun.position.copy(sunTargetPosition).addScaledVector(sky.uniforms.uSunDir.value, 98)
+    sun.position.copy(sunTargetPosition).addScaledVector(oceanMat.uniforms.uSunDir.value, 98)
     sun.target.updateMatrixWorld()
   }
 

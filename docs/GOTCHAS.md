@@ -88,3 +88,14 @@ Append concise one-liners whenever you hit a subtle bug so future sessions avoid
 
 - A level pad for a building can raise terrain through adjacent decking. Apply landing clearance after leveling, include the footprint in the island cache key and exclude both beach rocks and scattered foliage. Check the baked triangles against the space above the deck. A triangle can cross the landing even when all three vertices are outside it.
 - Check shoreline joins from above, along the deck and from below the cliff. A top-down view can hide unsupported masonry or a height mismatch. The [Helm Lab model review](../games/helm-lab/MODEL-REVIEW.md) includes matched examples and camera offsets.
+
+## Rain and water in a moving camera
+
+- Dividing total drop travel by the current view height can reverse the apparent fall during a zoom. Accumulate each frame's projected travel using that frame's field of view and aspect. Keep the phase bounded and use whole screen traversals per wrap. Test a gradual zoom after 90 seconds, a paused zoom and a wrap.
+- Helm Lab's submerged rock radius is only 80% of the island radius. Using it as a surf line can hide the breakers under the beach. Check the visible shelf at different wave heights from above and near the water. Keep depth and grounding tied to the chart.
+- In a non-uniform fragment branch, sample a mip explicitly or perform the texture read before branching. A reflected cloud bank also needs a soft mip to prevent the azimuth seam and sharp facets from flickering.
+
+## Celestial lighting
+
+- Use elapsed simulation time for multi-day cycles. A clock that wraps at midnight will repeat the same moon every night. For a fixed lighting preview, freeze both the hour and the phase.
+- Give the sun and moon their own sky directions. When reusing one shadow light, fade its intensity and the directional highlights on the water before switching horizons. Project lunar markings onto disc-local axes so the texture stays attached throughout the arc.

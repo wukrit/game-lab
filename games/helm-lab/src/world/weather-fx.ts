@@ -28,6 +28,7 @@ import {
 import type { Atmosphere } from '../shaders/atmosphere.ts'
 import type { ShipPresetId } from '../sim/types.ts'
 import { unitHash, type Weather } from '../sim/weather.ts'
+import { dropRate, RainMotion } from './rain-motion.ts'
 
 // Tapered drops in view space, in one batch. Depth testing lets a sail or
 // roof shelter the view. Project the wind onto the camera's right axis.
@@ -45,7 +46,7 @@ function makeRain(scope: ResourceScope, air: Atmosphere) {
     const len = (0.15 + 0.35 * random()) * Math.min(1, d * 0.1)
     const a = (0.16 + 0.72 * random()) / (1 + d * 0.014)
     const radius = d * (0.00038 + random() * 0.00056)
-    const speed = 13 + 6 * random()
+    const rate = dropRate(13 + 6 * random(), d)
     for (const [side = 0, k = 0] of [
       [0, 0],
       [-1, 0.63],
@@ -56,7 +57,7 @@ function makeRain(scope: ResourceScope, air: Atmosphere) {
     ]) {
       pos.push(x, y, d)
       color.push(0.64, 0.83, 1, k === 0.63 ? a : 0)
-      shape.push(radius * side, len * k, speed)
+      shape.push(radius * side, len * k, rate)
     }
   }
   geometry.setAttribute('position', new Float32BufferAttribute(pos, 3))
@@ -71,15 +72,16 @@ function makeRain(scope: ResourceScope, air: Atmosphere) {
       fog: false,
     }),
   )
+  const motion = new RainMotion()
   const drift = uniform(0),
+    fall = uniform(0),
     tilt = uniform(0),
     span = uniform(1),
     aspect = uniform(1)
   const attr = attribute('drop', 'vec3')
   const height = positionLocal.z.mul(span)
-  const stride = attr.z.div(height)
-  const x = positionLocal.x.add(stride.mul(drift)).fract().sub(0.5).mul(height).mul(aspect)
-  const y = positionLocal.y.sub(stride.mul(air.clock)).fract().sub(0.5).mul(height)
+  const x = positionLocal.x.add(attr.z.mul(drift)).fract().sub(0.5).mul(height).mul(aspect)
+  const y = positionLocal.y.sub(attr.z.mul(fall)).fract().sub(0.5).mul(height)
   mat.positionNode = vec3(
     x.add(attr.x).add(attr.y.mul(tilt)),
     y.sub(attr.y),
@@ -89,21 +91,20 @@ function makeRain(scope: ResourceScope, air: Atmosphere) {
   mesh.frustumCulled = false
   mesh.renderOrder = 19
   const right = new Vector3()
-  let last = 0
   return {
     mesh,
     update(camera: PerspectiveCamera) {
       mesh.visible = air.rain.value > 0.008
-      const dt = air.clock.value - last
-      last = air.clock.value
-      if (!mesh.visible) return
-      mesh.position.copy(camera.position)
-      mesh.quaternion.copy(camera.quaternion)
       right.set(1, 0, 0).applyQuaternion(camera.quaternion)
       span.value = Math.tan((camera.fov * Math.PI) / 360) * 2.12
       aspect.value = camera.aspect
       tilt.value = right.dot(air.wind.value) * 0.44
-      drift.value += (dt * tilt.value) / camera.aspect
+      motion.advance(air.clock.value, span.value, aspect.value, tilt.value)
+      if (!mesh.visible) return
+      mesh.position.copy(camera.position)
+      mesh.quaternion.copy(camera.quaternion)
+      drift.value = motion.drift
+      fall.value = motion.fall
       mat.opacity = 0.61 * air.rain.value * (1 - air.night.value * 0.45)
     },
   }

@@ -1,7 +1,7 @@
 // Six simulated Gerstner waves feed a nested clipmap. Their displacement stays identical to
-// buoyancy. Two scales of tileable wavelets perturb the reflected light, foam and shoals only.
+// buoyancy. Three scales of tileable wavelets perturb the reflected light, foam and shoals only.
 // The normal, depth, crest compression and the ribbon of wash around the hull are analytic.
-// Texture reads precede the non-uniform distance branch to keep derivatives valid on WebGPU.
+// Implicit texture reads precede the non-uniform distance branch to keep derivatives valid on WebGPU.
 
 import {
   abs,
@@ -50,10 +50,13 @@ import {
   Vector3,
   Vector4,
 } from 'three/webgpu'
+import { DEEP_DEPTH, ISLAND_ROCK_RATIO } from '../sim/seabed.ts'
 import type { IslandSpec, ShoalSpec } from '../sim/types.ts'
 import { WAVE_LOOP_PERIOD, type WaveShaderPayload } from '../sim/waves.ts'
 import type { Atmosphere } from './atmosphere.ts'
 import { createSurfaceFog, FOG_COLOR_HEX, FOG_LIGHT_ENERGY } from './fog.ts'
+
+import type { SkyUniforms } from './sky.ts'
 
 // --- Constants shared with the Godot material ------------------------------------------------
 
@@ -61,10 +64,6 @@ import { createSurfaceFog, FOG_COLOR_HEX, FOG_LIGHT_ENERGY } from './fog.ts'
 const FADE_START = 160
 /** Godot `u_fade_end`: radial band where the vertex displacement is fully flat. */
 const FADE_END = 310
-/** `Seabed.DEEP_DEPTH` in `sim/seabed.ts`: open-ocean water depth in metres. */
-const DEEP_DEPTH = 24
-/** `Seabed.ISLAND_ROCK_RATIO`: solid rock core radius as a fraction of the island radius. */
-const ISLAND_ROCK_RATIO = 0.8
 /** The six island slots the fragment stage can stream. */
 const ISLE_SLOTS = 6
 
@@ -370,7 +369,12 @@ export interface OceanMaterial {
  * to the model through `normalNode`, so the ramp, the Fresnel and the scene lights all agree.
  * Sun and hemisphere light only supply `lightColor * albedo`, exactly Godot's sorted water.
  */
-export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): OceanMaterial {
+export function createOceanMaterial(
+  ripples: DataTexture,
+  air: Atmosphere,
+  bank: DataTexture,
+  sky: SkyUniforms,
+): OceanMaterial {
   const uHullPose = uniform(new Vector4(0, 0, 0, 1))
   const uHullSize = uniform(new Vector2(1.8, 5.5))
   const uSpeed = uniform(0)
@@ -453,12 +457,9 @@ export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): Ocea
   const uSurfK = uniform(0.147837)
   const uSurfOmega = uniform(1.204277)
 
-  // Depth of the charted seabed at a world XZ, plus the signed distance to the nearest island
-  // shore (1e9 when there is no island at all), exactly `sim/seabed.ts` `depthAt()` plus the
-  // waterline the surf rings need. Each island measures its distance along the bent coastline:
-  // the radius is divided by the shore factor for this bearing, and points beyond the widest lobe
-  // skip the trigonometry. A `Fn` call is a deferred node, so the body (and every `If` in it) runs
-  // while the fragment stage is built and the statements land in the shader.
+  // Chart depth follows the submerged rock wall. Surf follows the visible
+  // beach, accounting for the rise and fall of the swell. Beyond the widest
+  // lobe we can skip the bearing and four coastal harmonics entirely.
   const evalSeabedDepth = Fn(([xz]: [Vec2Node]) => {
     const depth = float(DEEP_DEPTH).toVar('oceanDepth')
     const shore = float(1e9).toVar('oceanShore')
@@ -472,10 +473,7 @@ export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): Ocea
       const d = xz.sub(spec.xy)
       const r = length(d)
       const reach = spec.w.mul(amp.x.add(amp.y).add(amp.z).add(amp.w).add(1))
-      If(r.greaterThan(reach), () => {
-        depth.assign(min(depth, DEEP_DEPTH))
-        shore.assign(min(shore, r.sub(spec.z)))
-      }).Else(() => {
+      If(r.lessThan(reach), () => {
         If(r.lessThan(0.01), () => {
           depth.assign(0)
           shore.assign(min(shore, spec.z.negate()))
@@ -488,7 +486,12 @@ export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): Ocea
             .add(amp.w.mul(sin(a.mul(5).add(ph.w))))
           const rn = r.div(f)
           depth.assign(min(depth, smoothstep(spec.z, spec.w, rn).mul(DEEP_DEPTH)))
-          shore.assign(min(shore, rn.sub(spec.z).mul(f)))
+          // The shelf falls from 0.35 m to -0.30 m across the 0.96–1.05
+          // rings. Approximate the moving waterline along this bearing.
+          const wetRadius = spec.z
+            .div(ISLAND_ROCK_RATIO)
+            .mul(clamp(float(1.008).sub(positionWorld.y.mul(0.138)), 0.88, 1.12))
+          shore.assign(min(shore, rn.sub(wetRadius).mul(f)))
         })
       })
     }
@@ -592,7 +595,17 @@ export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): Ocea
       vWorldXz.yx.mul(vec2(0.23, -0.17)).add(phase.mul(vec2(5, -8))),
     ).toVar()
 
+    // Short cross-ripples ride the larger facets. Their two UV translations
+    // close on whole tile boundaries at the wave loop seam.
+    const capillaryUV = vec2(dot(vWorldXz, vec2(0.49, 0.17)), dot(vWorldXz, vec2(-0.085, 0.245)))
+      .sub(phase.mul(vec2(19, 3)))
+      .add(chop.rg.mul(0.085))
+    const ripple = texture(ripples, capillaryUV).toVar()
+
     If(edgeDist.lessThan(320), () => {
+      const weather = air.at(vWorldXz).toVar()
+      const squall = weather.g
+      const near = smoothstep(24, 106, edgeDist).oneMinus()
       // Rebuild waves 3..5 here so their short wavelengths get crisp normals. The long-swell
       // partial sums ride in from the vertex stage; this stage starts from them and adds the
       // short chop, exactly as the vertex stage did, so the normal and displacement agree.
@@ -635,7 +648,14 @@ export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): Ocea
       cx = cx.add(c2.mul(uD2.x))
       cz = cz.add(c2.mul(uD2.y))
 
-      const slopes = chop.rg.sub(0.5).mul(0.27).add(grain.gr.sub(0.5).mul(0.17)).mul(detailGain)
+      const roughness = float(0.84).add(weather.a.mul(0.32)).add(squall.mul(0.54))
+      const slopes = chop.rg
+        .sub(0.5)
+        .mul(0.26)
+        .add(grain.gr.sub(0.5).mul(vec2(0.28, -0.23)))
+        .add(ripple.rg.sub(0.5).mul(vec2(0.245, 0.14)).mul(near))
+        .mul(roughness)
+        .mul(detailGain)
       const tx = vec3(float(1).sub(sxx), cx.add(slopes.x), sxz.negate())
       const tz = vec3(sxz.negate(), cz.add(slopes.y), float(1).sub(szz))
       const worldN = cross(tz, tx).normalize()
@@ -645,12 +665,12 @@ export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): Ocea
 
       // A broad wash of displaced colour under narrower facets. The two scales of reflection
       // break up the swell without erasing the shape of the six underlying waves.
-      const facing = dot(bandN, uSunDir).sub(uSunDir.y)
-      const fleck = dot(worldN, uSunDir).sub(uSunDir.y)
+      const facing = dot(bandN, uSunDir).sub(uSunDir.y).mul(air.direct)
+      const fleck = dot(worldN, uSunDir).sub(uSunDir.y).mul(air.direct)
       const tone = clamp(
         float(0.45)
           .add(facing.mul(0.86))
-          .add(fleck.mul(0.48))
+          .add(fleck.mul(0.61))
           .add(vWaveY.mul(0.29))
           .add(chop.a.sub(0.5).mul(0.22)),
         0,
@@ -662,13 +682,29 @@ export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): Ocea
         .add(smoothstep(0.54, 0.59, tone).mul(0.16))
       const crest = smoothstep(0.76, 1, tone)
       let base = mix(mix(shade, uShallow, cyan), uHighlight, crest.mul(0.54))
-      const storm = smoothstep(0.55, 1.18, uFoamGate)
+      const storm = max(smoothstep(0.55, 1.18, uFoamGate), squall.mul(0.68))
       base = mix(mix(uDeep, uShallow, 0.16), base, bandFade)
       base = mix(base, uShadow, storm.mul(0.58))
 
       const refl = reflect(worldE.negate(), worldN)
       const skyT = clamp(refl.y.mul(1.72), 0, 1)
-      const skyRefl = mix(uHorizon, uZenith, smoothstep(0.01, 0.86, skyT))
+      // Project the same moving cloud bank used by the sky onto the wave
+      // normals. Sample a softer mip explicitly inside the clipmap branch.
+      const longitude = atan(refl.x, refl.z.negate())
+      const reflectedUV = vec2(
+        longitude
+          .mul(3 / (2 * Math.PI))
+          .add(0.5)
+          .add(sky.uBankWind.x),
+        refl.y.mul(2.85),
+      )
+      const cloud = texture(bank, reflectedUV).level(float(4))
+      const cloudLight = mix(sky.uCloudShade, sky.uCloudLit, cloud.r)
+      const skyRefl = mix(
+        mix(uHorizon, uZenith, smoothstep(0.01, 0.86, skyT)),
+        cloudLight,
+        cloud.a.mul(smoothstep(0.01, 0.12, refl.y)).mul(0.54),
+      )
       const silver = smoothstep(0.63, 0.8, fresnel).mul(0.18)
       let water = mix(
         base,
@@ -683,7 +719,7 @@ export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): Ocea
       // The same depth `sim/seabed.ts` hands the grounding tier, so the turquoise apron ends exactly
       // where the keel can touch bottom. Open ocean (no islands, no shoals) pays one comparison and
       // two uniform branches, nothing else.
-      const seabed = evalSeabedDepth(vWorldXz)
+      const seabed = evalSeabedDepth(positionWorld.xz)
       const seabedDepth: FloatNode = seabed.x
       const seabedShore: FloatNode = seabed.y
       const shallowTint = select(
@@ -691,9 +727,14 @@ export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): Ocea
         float(1).sub(smoothstep(0.5, 14, seabedDepth)),
         0,
       )
-      const caustics = chop.b.mul(0.8).add(grain.b.mul(0.2))
-      water = mix(water, uTurquoise, shallowTint.mul(0.74))
-      water = mix(water, uFoam, shallowTint.mul(shallowTint).mul(caustics.mul(0.48).add(0.15)))
+      // Light refracts across the bottom in two drifting scales. At grazing
+      // angles the sky reflection wins over the submerged sand.
+      const caustics = chop.b.mul(0.69).add(grain.b.mul(0.36))
+      const bottom = shallowTint.mul(fresnel.mul(-0.74).add(1))
+      const sand = smoothstep(0.1, 4.2, seabedDepth).oneMinus()
+      const lagoon = mix(uTurquoise, vec3(0.76, 0.93, 0.59), sand.mul(0.69))
+      water = mix(water, lagoon, bottom.mul(0.77))
+      water = mix(water, uFoam, bottom.mul(bottom).mul(caustics.mul(0.64).add(0.07)))
 
       const reefColor = water.toVar()
       // Small schools seen through the translucent colour of the reef. Use
@@ -730,31 +771,33 @@ export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): Ocea
         reefColor.assign(mix(reefColor, reefColor.mul(vec3(0.1, 0.36, 0.5)), shoal.mul(0.7)))
       })
       water = reefColor
-      const breakup = chop.a.mul(0.57).add(grain.a.mul(0.43))
-      const fizz = breakup.add(grain.b.mul(0.35))
-      const crestField = float(1)
-        .sub(smoothstep(0.46, 0.91, jacobian))
-        .mul(smoothstep(0.18, 0.62, vWaveY))
-        .mul(uFoamGate.mul(0.69).add(0.39))
-        .mul(fizz.add(0.25))
-      // Swell-locked surf rings: crests of harmonic 23 run up every island shore at the swell's own
-      // 5.22 s period (`k * d_shore - omega * u_time`, k and omega straight from wave 0), so they
-      // wrap with the ocean clock and never snap at the loop seam. `shoreR` is a clamp, not a bare
-      // max: the band is exactly zero past 12 m, so clamping at 16 m changes nothing and keeps the
-      // phase argument finite where the only shallow water is a shoal (d_shore = 1e9).
-      const shoreR = clamp(seabedShore, 0, 16)
-      const surfBand = float(1)
-        .sub(smoothstep(0, 12, shoreR))
-        .mul(smoothstep(-3, 0, seabedShore))
-      const surfPhase = uSurfK.mul(shoreR).mul(3).add(uSurfOmega.mul(uTime)).add(fizz.mul(1.9))
-      const surfPulse = smoothstep(0.3, 0.55, sin(surfPhase))
-      const innerRing = float(1).sub(smoothstep(0, 2.4, shoreR))
-      const surfRaw = surfPulse
-        .mul(0.9)
-        .add(innerRing.mul(1.2))
-        .mul(surfBand)
-        .mul(float(0.75).add(breakup.mul(0.35)))
-      const surfField = select(shallowTint.greaterThan(0), surfRaw, 0)
+      const breakup = chop.a.mul(0.46).add(grain.a.mul(0.36)).add(ripple.a.mul(0.18))
+      const fizz = breakup.add(grain.b.mul(0.33)).add(ripple.b.mul(0.27))
+      // A crest only breaks on the compressed side. Wind and rain tear
+      // the lip into smaller patches without altering the buoyancy field.
+      const compression = smoothstep(0.74, 0.96, jacobian).oneMinus()
+      const face = dot(bandN.xz, uW0A.xy).add(slopes.x.mul(0.28))
+      const lip = smoothstep(0.012, 0.095, abs(face.sub(0.028))).oneMinus()
+      const lace = smoothstep(0.33, 0.75, fizz)
+      const crestField = compression
+        .mul(smoothstep(0.12, 0.59, vWaveY))
+        .mul(uFoamGate.mul(0.4).add(0.54).add(squall.mul(0.38)))
+        .mul(lace.mul(0.88).add(0.18))
+        .mul(lip.mul(0.72).add(0.28))
+        .mul(bandFade)
+      // Narrow contact foam and a broken advancing breaker. Clamp the
+      // distance before the sine for open water with no island in range.
+      const shoreR = clamp(seabedShore, -3, 14)
+      const strand = shoreR.add(breakup.sub(0.5).mul(0.86))
+      const surfPhase = uSurfK.mul(strand).mul(7).add(uSurfOmega.mul(uTime)).add(chop.a.mul(1.4))
+      const surfPulse = smoothstep(0.57, 0.98, sin(surfPhase))
+      const edge = smoothstep(0.08, 1.25, strand).oneMinus()
+      const surfField = edge
+        .mul(0.95)
+        .add(surfPulse.mul(0.78))
+        .mul(smoothstep(-2.8, -0.52, shoreR))
+        .mul(smoothstep(1.1, 8, shoreR).oneMinus())
+        .mul(lace.mul(0.83).add(0.38))
 
       // The boat casts a cool, soft contact shadow even at mobile shadow quality. Make
       // the bow narrower than the transom and spread the white collar as the boat accelerates.
@@ -781,16 +824,16 @@ export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): Ocea
       // White flecks in the sky reflection plus a tighter warm path under the sun.
       const sunAlign = clamp(dot(refl, uSunDir), 0, 1)
       const shine = smoothstep(0.988, 0.998, sunAlign).add(pow(sunAlign, 72).mul(0.27))
-      const glitter = smoothstep(0.74, 0.89, grain.a.mul(0.7).add(chop.a.mul(0.3)))
+      const glitter = smoothstep(0.67, 0.84, ripple.a.mul(0.51).add(grain.a.mul(0.49)))
         .mul(smoothstep(0.03, 0.22, fleck))
-        .mul(0.85)
+        .mul(near)
+        .mul(0.76)
       const emissive = uSun
         .mul(shine.mul(1.25).add(glitter))
         .mul(bandFade)
         .mul(float(1).sub(foam))
         .mul(float(1).sub(storm.mul(0.78)))
 
-      const weather = air.at(vWorldXz)
       const patch = weather.a.mul(smoothstep(0.09, 0.88, grain.b.add(chop.a).mul(0.63)))
       const cloudDim = weather.r.mul(0.44).add(patch.mul(0.23)).mul(horizon.oneMinus())
       const cool = mix(shadedRaw, shadedRaw.mul(vec3(0.26, 0.42, 0.56)), cloudDim)
@@ -807,9 +850,10 @@ export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): Ocea
       const curtain = smoothstep(18, 118, edgeDist).mul(
         weather.g.mul(0.54).add(weather.b.mul(0.37)),
       )
-      colorOut.assign(mix(day, uHorizon, curtain))
+      const rainSheen = mix(day, uHorizon, squall.mul(fresnel).mul(0.35))
+      colorOut.assign(mix(rainSheen, uHorizon, curtain))
       If(weather.g.greaterThan(0.01).and(edgeDist.lessThan(49)), () => {
-        const ringUV = vWorldXz.mul(0.85).add(chop.rb.mul(0.067))
+        const ringUV = positionWorld.xz.mul(1.04).add(chop.rb.mul(0.067))
         const cell = ringUV.floor()
         const key = cell.dot(vec2(17.819, 62.39))
         const rate = sin(key.mul(0.375)).mul(0.39).add(1.89)
@@ -822,7 +866,7 @@ export function createOceanMaterial(ripples: DataTexture, air: Atmosphere): Ocea
           .mul(0.52)
         const rad = length(ringUV.fract().sub(0.5).sub(shift))
         const pulse = age.fract()
-        const ring = smoothstep(0.018, 0.049, abs(rad.sub(pulse.mul(0.244))))
+        const ring = smoothstep(0.018, 0.049, abs(rad.sub(pulse.mul(shift.x.mul(0.18).add(0.205)))))
           .oneMinus()
           .mul(pulse.oneMinus())
         const crest = smoothstep(0.024, 0.063, rad)

@@ -14,7 +14,8 @@ export function createWeatherMaps(scope: ResourceScope) {
     result.name = name
     result.wrapS = RepeatWrapping
     result.magFilter = LinearFilter
-    result.minFilter = LinearFilter
+    result.minFilter = LinearMipmapLinearFilter
+    result.generateMipmaps = true
     result.needsUpdate = true
     return result
   }
@@ -22,8 +23,6 @@ export function createWeatherMaps(scope: ResourceScope) {
   clouds ??= bakeBank()
   const sea = map('Cross seas', ripples, SEA, SEA)
   sea.wrapT = RepeatWrapping
-  sea.minFilter = LinearMipmapLinearFilter
-  sea.generateMipmaps = true
   return { sea, bank: map('Trade clouds', clouds, WIDTH, HEIGHT) }
 }
 

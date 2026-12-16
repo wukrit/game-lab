@@ -1,7 +1,19 @@
 # State — helm-lab
 
-- **Phase 18** — Harbor alignment and landmark clearance
-- **Last verified** on 2026-12-14 in Chromium with WebGPU and WebGL2. Physical phone performance is still unmeasured for this revision.
+- **Phase 20** — Sun and moon
+- **Last verified** on 2026-12-15 in Chromium with WebGPU and WebGL2. Physical phone performance is still unmeasured for this revision.
+
+## Sun and moon
+
+- The discs now travel on separate east-to-west arcs. The moon rises at dusk every night so even a short sail can catch it. Its phase advances continuously over eight game days (88 minutes). A voyage seed sets the first phase. The fixed light presets hold a reproducible point in the first cycle.
+- The moon shader lights a hemisphere and projects the markings in the moon's local frame. Clouds can cover it. A single directional light fades out at the horizon, then follows the other body. The water uses the same direction and the illuminated fraction controls the moon's glow, shadows and reflection.
+- Check all eight phases using the clear 22:00 preset and seeds 4, 3, 18, 1, 42, 8, 7 and 11 in that order. Check twilight from both horizons and test the moon against the flags and upper touch controls in portrait.
+
+## Rain motion and sea surface
+
+- Rain now advances by the time since the last frame. A zoom starting 90 seconds into a shower used to make drops climb. With the same 55° camera widening by 0.05° per frame at 60 Hz, the dominant motion in a 1024 × 650 capture changed from 26–27 pixels up to 6 pixels down on successive frames. Both renderers showed the corrected direction.
+- The ocean reflects the low cloud bank and breaks up sunlight with a third layer of ripples. Rain roughens the surface and waves develop patches of foam at compressed crests. The surf follows the sloping beach as the swell rises and falls. Wave displacement, chart depth and sailing physics are unchanged.
+- Compared the same seed in chase, helm, broadside and overhead views, plus close views of the beach and portrait captures. Desktop and mobile WebGL2 smoke checks passed through three resets. The standalone export and all 214 tests passed.
 
 ## Harbor alignment and landmark clearance
 

@@ -21,6 +21,7 @@ import {
   atan,
   cameraPosition,
   clamp,
+  cross,
   dot,
   float,
   max,
@@ -28,6 +29,7 @@ import {
   normalize,
   positionWorld,
   smoothstep,
+  sqrt,
   step,
   texture,
   uniform,
@@ -349,9 +351,12 @@ export interface SkyMaterialOptions {
 
 /** Every mood uniform of a sky material, exposed for tests and live tuning. */
 export interface SkyUniforms {
-  /** Unit vector toward the sun (matches the DirectionalLight and the ocean's `uSunDir`). */
+  /** Independent directions to the two discs, including below the horizon. */
   uSunDir: Vec3Uniform
-  /** Normalised horizontal `(sun.x, sun.z)`, driving the warm horizon glow. */
+  uMoonDir: Vec3Uniform
+  /** Moon-local light vector, with +Z facing the viewer. */
+  uLunarLight: Vec3Uniform
+  /** Projected key light scaled by its strength for cloud rims and haze. */
   uSunFlat: Vec2Uniform
   /** Clear-sky zenith. */
   uZenith: Vec3Uniform
@@ -373,6 +378,8 @@ export interface SkyUniforms {
   uHazeGlow: FloatUniform
   /** Planar cloud projection scale. */
   uCloudScale: FloatUniform
+  /** Horizontal phase of the low cloud bank, also seen in the water. */
+  uBankWind: Vec2Uniform
   /** Wrapped cumulus UV drift. */
   uCloudOffset: Vec2Uniform
   /** Wrapped cirrus UV drift. */
@@ -414,6 +421,8 @@ export function createSkyMaterial(
   const initialStorm = Math.min(Math.max(options.storm ?? 0, 0), 1)
 
   const uSunDir = uniform(new Vector3(SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]))
+  const uMoonDir = uniform(new Vector3(0, 0, -1))
+  const uLunarLight = uniform(new Vector3(0, 0, 1))
   const uSunFlat = uniform(SUN_FLAT.clone())
   const uZenith = uniform(ZENITH[0].clone())
   const uMid = uniform(MID[0].clone())
@@ -454,7 +463,7 @@ export function createSkyMaterial(
 
   // --- Sun ---------------------------------------------------------------------------------
   // Masks the whole solar block off below the waterline so no disc/halo leaks onto the sea haze.
-  const sunMask = smoothstep(-0.02, 0.02, dir.y)
+  const horizonMask = smoothstep(-0.02, 0.02, dir.y)
   const sunDot = dot(dir, uSunDir)
 
   // ~2.1 deg core with a soft 3.4 deg edge (cosines of those angles).
@@ -463,8 +472,37 @@ export function createSkyMaterial(
   const halo = smoothstep(0.9563, 0.99027, sunDot)
   // ~53 deg atmospheric veil.
   const veil = smoothstep(0.6018, 0.98, sunDot)
-  const solar = disc.mul(2.2).add(halo.mul(0.3)).add(veil.mul(0.08)).mul(sunMask)
+  const solar = disc.mul(2.2).add(halo.mul(0.3)).add(veil.mul(0.08)).mul(horizonMask)
   const withSun = base.add(uSunTint.mul(solar).mul(air.night.oneMinus()))
+
+  // Project onto the moon's tangent plane so the surface markings travel
+  // with the disc. Lighting the visible hemisphere gives the curved boundary
+  // of a crescent, quarter or gibbous moon without phase-specific textures.
+  const moonDot = dot(dir, uMoonDir)
+  const right = normalize(vec3(uMoonDir.z.negate(), 0, uMoonDir.x))
+  const moonUp = cross(right, uMoonDir)
+  const local = vec2(dot(dir, right), dot(dir, moonUp)).div(0.047)
+  const moonDisk = smoothstep(0.99882, 0.99897, moonDot).mul(horizonMask)
+  const normal = vec3(local, sqrt(max(float(1).sub(dot(local, local)), 0)))
+  const litMoon = smoothstep(-0.045, 0.045, dot(normal, uLunarLight))
+  const fraction = uLunarLight.z.add(1).mul(0.5)
+  const terrain = texture(getCloudMap(), local.mul(vec2(0.24, 0.42)).add(0.5))
+  const maria = smoothstep(0.32, 0.56, terrain.r.mul(0.55).add(terrain.b.mul(0.45)))
+  const ivory = vec3(0.84, 0.97, 1.2).mul(maria.mul(0.39).add(0.61))
+  const earthshine = vec3(0.012, 0.031, 0.075)
+  const lunarFace = mix(earthshine, ivory, litMoon)
+  const haloMoon = smoothstep(0.925, 1, moonDot)
+    .pow(7)
+    .mul(0.33)
+    .add(smoothstep(0.994, 1, moonDot).pow(4).mul(0.4))
+    .mul(fraction)
+    .mul(horizonMask)
+  const moonVisibility = air.night.mul(smoothstep(0, 0.025, fraction))
+  const withMoon = mix(
+    withSun.add(vec3(0.2, 0.53, 1).mul(haloMoon).mul(air.night)),
+    lunarFace,
+    moonDisk.mul(moonVisibility),
+  )
 
   // --- Warm / cool horizon glow ------------------------------------------------------------
   // Flat direction on the water plane, dotted with the sun's azimuth. `(1 - up)^8` by squaring
@@ -475,9 +513,12 @@ export function createSkyMaterial(
   const horizon4 = horizon2.mul(horizon2)
   const horizon8 = horizon4.mul(horizon4)
   const sunAzimuth = dot(flatDir, uSunFlat)
-  const warm = smoothstep(0.0, 1.0, sunAzimuth).mul(horizon8).mul(uHazeGlow).mul(sunMask)
-  const cool = smoothstep(0.0, 1.0, sunAzimuth.negate()).mul(horizon8).mul(uHazeGlow).mul(sunMask)
-  const withHaze = withSun.add(uHazeWarm.mul(warm.mul(0.3))).add(uHazeCool.mul(cool.mul(0.2)))
+  const warm = smoothstep(0.0, 1.0, sunAzimuth).mul(horizon8).mul(uHazeGlow).mul(horizonMask)
+  const cool = smoothstep(0.0, 1.0, sunAzimuth.negate())
+    .mul(horizon8)
+    .mul(uHazeGlow)
+    .mul(horizonMask)
+  const withHaze = withMoon.add(uHazeWarm.mul(warm.mul(0.3))).add(uHazeCool.mul(cool.mul(0.2)))
 
   // Keep perspective for the high, wind-driven wisps, but give the cumulus a vertical
   // silhouette. Three complete revolutions around the cylinder leave no join behind the boat.
@@ -583,6 +624,7 @@ export function createSkyMaterial(
   const visibility = lobes.a
     .oneMinus()
     .mul(puffMask.oneMinus())
+    .mul(moonDisk.oneMinus())
     .mul(smoothstep(0.07, 0.33, up))
   const skyUV = vec2(longitude.mul(1 / (2 * Math.PI)).add(0.5), up)
   const stars = texture(chart, skyUV).level(float(0)).r.pow(1.48).mul(visibility)
@@ -599,22 +641,10 @@ export function createSkyMaterial(
     .mul(step(shooting.x, 0))
     .mul(smoothstep(0.54, 0.72, travel).oneMinus())
     .mul(visibility)
-  const disk = smoothstep(0.99918, 0.99932, sunDot)
-  const moonHalo = smoothstep(0.925, 1, sunDot)
-    .pow(7)
-    .mul(0.33)
-    .add(smoothstep(0.994, 1, sunDot).pow(4).mul(0.4))
-  const maria = texture(getCloudMap(), dir.xy.mul(6.25)).r
-  const moon = vec3(0.84, 0.97, 1.2).mul(smoothstep(0.24, 0.51, maria).mul(0.17).add(0.83))
-  const glow = moonHalo
-    .mul(vec3(0.2, 0.53, 1))
-    .add(moon.mul(disk))
-    .mul(uSunDisc)
   const skyLight = cloudLayer.add(vec3(1, 0.51, 0.22).mul(shine)).add(
     stars
       .add(meteor)
       .mul(vec3(0.68, 0.83, 1))
-      .add(glow)
       .mul(air.night),
   )
   const skyRain = mix(mix(skyLight, curtain, drops.mul(0.78)), wall, mask)
@@ -664,6 +694,8 @@ export function createSkyMaterial(
     material,
     uniforms: {
       uSunDir,
+      uMoonDir,
+      uLunarLight,
       uSunFlat,
       uZenith,
       uMid,
@@ -675,6 +707,7 @@ export function createSkyMaterial(
       uSunDisc,
       uHazeGlow,
       uCloudScale,
+      uBankWind,
       uCloudOffset,
       uWispOffset,
       uCloudCover,
