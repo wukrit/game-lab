@@ -104,3 +104,8 @@ Append concise one-liners whenever you hit a subtle bug so future sessions avoid
 
 - Compare routes in pairs with the same hull, weather and seed. Measure elapsed simulation ticks, actual distance, time in wind shadow, contact and grounding separately. A longer passage can be quicker if it leaves shelter sooner.
 - Repeat with a different departure maneuver before setting a time limit. In the [Helm Lab passage study](../games/helm-lab/docs/pirates/14a-passage.md), holding the helm centered for eight seconds reversed the typical cost of stopping. Inspect pier contact even when every run reaches its destination. Test with human steering before promising a difficulty level.
+
+## Checking a cosmetic reward
+
+- Compare the same camera, simulation tick, light and render size with the item stowed, worn, worn and stowed. Copy each frame immediately after the bridge redraw, before the browser can discard the drawing buffer. Run a control that leaves the item alone. Tiny changes can appear even there.
+- Check the largest connected patch alongside the total changed area. Several small flags can add many pixels without making a single emblem easier to read. Test what the player can identify in normal play with the HUD visible. The [Two Shores study](../games/helm-lab/docs/sea-of-thieves/16-visibility.md) includes matched canvas examples for all four camera presets.

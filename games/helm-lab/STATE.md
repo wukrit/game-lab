@@ -7,6 +7,8 @@
 
 The [Pirates! research atlas](docs/pirates/README.md) connects the 2004 PC game, other editions and recorded play to [possible next steps](docs/pirates/14-helm-lab.md). Its [Lantern Run study](docs/pirates/14a-passage.md) includes the script and data for 216 simulated passages at revision `242532f`. The study changes no gameplay. The delivery and rescue remain proposals.
 
+The [Sea of Thieves atlas](docs/sea-of-thieves/README.md) covers cosmetic progression, exploration, crew roles and encounter design through 16 December 2026 UTC. The [Two Shores study](docs/sea-of-thieves/16-visibility.md) compares 360 pairs of phone-sized WebGL2 canvas views. The pennant changes the chase and overview views much more than the helm and broadside views. The [collection model](docs/sea-of-thieves/18-collection.md) and [one-handed playtests](docs/sea-of-thieves/19-tests.md) are proposals. Two Shores remains the game’s only permanent cosmetic reward.
+
 ## Sun and moon
 
 - The discs now travel on separate east-to-west arcs. The moon rises at dusk every night so even a short sail can catch it. Its phase advances continuously over eight game days (88 minutes). A voyage seed sets the first phase. The fixed light presets hold a reproducible point in the first cycle.

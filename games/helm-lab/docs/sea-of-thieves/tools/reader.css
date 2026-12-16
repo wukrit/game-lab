@@ -1,0 +1,219 @@
+:root {
+  --sea: #0b5966;
+  --ink: #142e3e;
+  --rust: #89401c;
+  --wash: #e9f0ed;
+  --rule: #cccab9;
+}
+.metric {
+  display: grid;
+  grid-template-columns: 6.2em 1fr minmax(4.9em, auto);
+  align-items: center;
+  gap: 8px;
+  font-size: 0.94em;
+  margin-top: 10px;
+}
+.track {
+  background: #d1e0dc;
+  height: 12px;
+}
+.lottery i,
+.track i {
+  display: block;
+  height: 100%;
+  background: var(--sea);
+}
+.metric:nth-of-type(even) .track i {
+  background: #a65a29;
+}
+.metric b {
+  text-align: right;
+}
+.collection button,
+#export-sources {
+  color: white;
+  background: var(--sea);
+  font: 600 14px / 1.35 var(--sans);
+}
+.collection button:hover:enabled,
+#export-sources:hover {
+  background: var(--rust);
+}
+.collection .fields {
+  align-items: end;
+}
+.collection [aria-pressed] {
+  color: var(--ink);
+  text-align: left;
+  border: 1px solid #adbfbb;
+  background: var(--paper);
+}
+.collection [aria-pressed="true"] {
+  background: #edd3a6;
+  border-color: var(--rust);
+}
+.collection [aria-pressed]:hover:enabled {
+  color: white;
+}
+.collection :disabled {
+  cursor: default;
+  color: var(--quiet);
+  background: transparent;
+}
+.collection .earns,
+.collection .pieces {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 154px), 1fr));
+  gap: 7px;
+  padding-bottom: 16px;
+}
+.collection .pieces {
+  grid-template-columns: repeat(2, 1fr);
+}
+#ch-20 td:last-child {
+  min-width: 128px;
+}
+@media screen and (max-width: 460px) {
+  .metric {
+    font-size: 0.84em;
+  }
+  .collection button {
+    font-size: 13px;
+    padding: 9px;
+  }
+  .collection .earns {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .instrument select {
+    font-size: 16px;
+  }
+}
+@media print {
+  #export-sources {
+    display: none;
+  }
+  #ch-20 td:nth-child(2) {
+    width: 14%;
+  }
+  #ch-20 td:last-child {
+    width: 16%;
+    min-width: 0;
+  }
+}
+.camera-pairs figure {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 10px auto 0;
+  max-width: 620px;
+  gap: 7px;
+}
+.camera-pairs figcaption {
+  grid-column: 1 / -1;
+  font: 600 14px / 1.4 var(--sans);
+}
+.camera-pairs img {
+  width: 100%;
+  aspect-ratio: 390 / 844;
+  border-radius: 4px;
+}
+@media screen {
+  .view-switch {
+    scroll-margin-top: 70px;
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    font: 600 14px / 1.3 var(--sans);
+  }
+  .view-switch button {
+    color: var(--sea);
+    background: var(--wash);
+    flex: auto;
+  }
+  .view-switch button[aria-pressed="true"] {
+    background: var(--sea);
+    color: white;
+  }
+  .camera-pairs figure[hidden] {
+    display: none;
+  }
+}
+@media print {
+  .view-switch {
+    display: none;
+  }
+  .camera-pairs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4mm;
+    break-inside: avoid;
+  }
+  .camera-pairs figcaption {
+    font-size: 8pt;
+  }
+  .camera-pairs figure {
+    width: 100%;
+    gap: 2mm;
+    margin: 0;
+  }
+  #ch-16-one-boat-in-four-views,
+  #ch-16-how-stable-was-it {
+    break-before: page;
+  }
+}
+@media print {
+  #atlas-reading-guide {
+    break-before: page;
+  }
+  #atlas :is(th, td) {
+    padding: 4pt;
+  }
+  #ch-09,
+  #ch-18 {
+    line-height: 1.3;
+    font-size: 10.35pt;
+  }
+  :is(#ch-09, #ch-18) h2 {
+    margin-top: 10pt;
+  }
+  :is(#ch-09, #ch-18) :is(th, td) {
+    padding: 3.2pt 4pt;
+  }
+  #ch-20 table {
+    font-size: 8.85pt;
+    line-height: 1.23;
+  }
+  #ch-20 :is(th, td) {
+    padding: 3pt 4pt;
+  }
+  #ch-20 .table-wrap {
+    margin: 8pt 0;
+  }
+}
+.lottery {
+  display: block;
+  background: #cdc7af;
+  height: 13px;
+  margin: 10px 0;
+}
+@media print {
+  #ch-18 pre {
+    font-size: 9pt;
+    line-height: 1.15;
+    padding: 6pt;
+    margin-block: 5pt;
+  }
+  #ch-18 p {
+    margin-block: 5pt;
+  }
+  #ch-18 .table-wrap {
+    margin-block: 8pt;
+  }
+  #ch-18 table {
+    font-size: 8.8pt;
+    line-height: 1.25;
+  }
+  #ch-18 h3 {
+    font-size: 11.7pt;
+    margin-top: 8pt;
+  }
+}

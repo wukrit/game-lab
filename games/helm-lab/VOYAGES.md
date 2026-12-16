@@ -47,6 +47,8 @@ Both routes use (0, −35), (0, −75), (−24, −125), (−24, −188), (5, �
 
 ## Ideas to build on
 
+The [Sea of Thieves research](docs/sea-of-thieves/17-design.md) connects the two ports to a possible collection. First test whether a player can find and change the existing pennant on a later departure. Then try a second pennant for the Lantern Run and a chart print for matching a coastline. The [collection exercise](docs/sea-of-thieves/18-collection.md) preserves an owner's choice on replay. The [feature register](docs/sea-of-thieves/21-features.md) collects more ideas for exploration, combat, recovery and quieter activities.
+
 Effort is relative to the existing sailing sandbox. Small features reuse a single activity, medium ones connect several systems and large ones introduce new actors or behaviors.
 
 | Idea                 | A decision for the captain                                                                  | Effort |
