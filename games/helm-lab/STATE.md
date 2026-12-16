@@ -3,6 +3,10 @@
 - **Phase 20** — Sun and moon
 - **Last verified** on 2026-12-15 in Chromium with WebGPU and WebGL2. Physical phone performance is still unmeasured for this revision.
 
+## Mechanics research
+
+The [Pirates! research atlas](docs/pirates/README.md) connects the 2004 PC game, other editions and recorded play to [possible next steps](docs/pirates/14-helm-lab.md). Its [Lantern Run study](docs/pirates/14a-passage.md) includes the script and data for 216 simulated passages at revision `242532f`. The study changes no gameplay. The delivery and rescue remain proposals.
+
 ## Sun and moon
 
 - The discs now travel on separate east-to-west arcs. The moon rises at dusk every night so even a short sail can catch it. Its phase advances continuously over eight game days (88 minutes). A voyage seed sets the first phase. The fixed light presets hold a reproducible point in the first cycle.

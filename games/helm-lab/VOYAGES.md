@@ -19,9 +19,9 @@ Ink marks accumulate for nearby islands. The letter, lines, visited coasts, ches
 
 ### Lantern Run · delivery concept
 
-Take lamp oil from Turtle Isle’s east jetty at dusk to the lighthouse on Smugglers’ Key. Approach the lantern buoy slowly. The light comes back on and sweeps across the sails. Strips of sailcloth along the straight course could foreshadow Mara’s story. An optional detour to a stranded fisher south of Twin Stack trades time for a clue.
+Take lamp oil from Turtle Isle’s east jetty at dusk to the lighthouse on Smugglers’ Key. Approach the lantern buoy slowly. The light comes back on and sweeps across the sails. Strips of sailcloth along the straight course could foreshadow Mara’s story. An optional detour to a stranded fisher south of Twin Stack offers a clue.
 
-The direct passage is about 685 m at 103°, close to the usual 105° wind. The rescue via (118, −18) adds about 131 m. Turtle Isle shelters the departure. Try a push from the crew or begin underway for a delivery challenge. Decide whether to offer a time bonus after sailing both routes.
+The direct passage is about 685 m at 103°, close to the usual 105° wind. The rescue via (118, −18) adds about 131 m. Turtle Isle shelters the departure. In [216 simulated passages](docs/pirates/14a-passage.md), passing the rescue site beat the direct course in all 72 matched groups. With an eight-second anchored stop, the detour still won 33 of 36 times when turning immediately and 7 of 36 when steering straight for the first eight seconds. Try the first delivery untimed and check both departures with human players before setting a bonus.
 
 ### The Sailmaker’s Silver · first treasure hunt
 
@@ -82,6 +82,7 @@ Only the first exploration loop and The Sailmaker’s Silver are part of this im
 
 ## Design references
 
+- [Sid Meier’s Pirates! research atlas](docs/pirates/README.md) covers the interplay between sailing, port decisions and persistent consequences, with [timestamped gameplay notes](docs/pirates/13-footage.md) and [experiments for Helm Lab](docs/pirates/14-helm-lab.md).
 - [Sailwind](https://store.steampowered.com/app/1764530/Sailwind/) connects navigation to deliveries, fishing and exploration.
 - [Sea of Thieves’ missing shipments](https://news.xbox.com/en-us/2021/01/28/sea-of-thieves-season-one-available-now/) suggest ways to tell a story through clues along a route.
 - [Alba’s environment art](https://ustwogames.co.uk/news/the-environment-art-of-alba-a-wildlife-adventure/) inspired the idea of recording wildlife and rewarding careful observation on a phone.

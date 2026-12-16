@@ -99,3 +99,8 @@ Append concise one-liners whenever you hit a subtle bug so future sessions avoid
 
 - Use elapsed simulation time for multi-day cycles. A clock that wraps at midnight will repeat the same moon every night. For a fixed lighting preview, freeze both the hour and the phase.
 - Give the sun and moon their own sky directions. When reusing one shadow light, fade its intensity and the directional highlights on the water before switching horizons. Project lunar markings onto disc-local axes so the texture stays attached throughout the arc.
+
+## Measuring a sailing route
+
+- Compare routes in pairs with the same hull, weather and seed. Measure elapsed simulation ticks, actual distance, time in wind shadow, contact and grounding separately. A longer passage can be quicker if it leaves shelter sooner.
+- Repeat with a different departure maneuver before setting a time limit. In the [Helm Lab passage study](../games/helm-lab/docs/pirates/14a-passage.md), holding the helm centered for eight seconds reversed the typical cost of stopping. Inspect pier contact even when every run reaches its destination. Test with human steering before promising a difficulty level.
